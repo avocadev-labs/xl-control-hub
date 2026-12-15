@@ -17,6 +17,9 @@ Run mode: auto
 - [x] H2. PRK-4 link (sets need the PRK-4 panel open, see DECISIONS #6): a local Unix-socket server in the PRK-4 plugin (non-audio thread, lock-free queue to
       the audio thread, stable param ids = nih-plug ids), instance announce (track name if the host gives
       it), param get/set/subscribe, preset-change and automation echo. Hub side: discovery + instance picker.
+- [x] H2b. Sets with the PRK-4 panel closed (spike): PRK-4 keeps the editor's host context after the first
+      panel open and applies sets on the macOS main queue (still begin/set/end); `panel-closed` only before
+      the first open per instance load or after the host deactivates it. PRK-4 DECISIONS §35.
 - [ ] H3. PRK-4 SOUND page (tune, decay, p1, p2, drive, send / cut, level; ALGO, MODE, VCF, MUTE; SHIFT
       layer ◂ALGO ◂MODE TRIG SOLO). Relative encoders, fader soft takeover, OLED param overlay.
 - [ ] H4. MIXER page + Hub-side SOLO (mutes others, restores). No pan (PRK-4 is mono).

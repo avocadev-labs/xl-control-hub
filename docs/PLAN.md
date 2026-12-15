@@ -1,0 +1,35 @@
+# XL Control Hub — plan
+
+Goal: a macOS menu bar app that owns the Novation Launch Control XL 3 and routes it to one instrument
+at a time (PRK-4 first, then AVOCADO DRUMS, Ableton Live, Generic MIDI), so a whole PRK-4 set can be
+played without the mouse. Approved mock-up (2026-12-15): https://claude.ai/artifact/FHXTHfb8vCkx5fV6EJkYRZ
+
+Run mode: auto
+
+## Tasks (each one PR-sized; check off when landed)
+
+- [ ] H1. Hub skeleton: Rust workspace, `scripts/check.sh`, `scripts/land.sh`, `avocado.json`; depend on
+      `avocado-lcxl3`, `avocado-display`, `avocado-hal` from AvocadoDrums by git rev `dbb2da3` (no copy);
+      CoreMIDI device detect + reconnect (midir, port-name match `LCXL3 * DAW`), DAW mode on/off on exit;
+      `Profile` trait + `ProfileManager` (switch without reconnecting); diff-only LED and OLED renderers
+      (send only changed state); page engine with native Page ◂ ▸; a test `EchoProfile`. Unit tests with a
+      fake MIDI port. Hardware check listed, not claimed.
+- [ ] H2. PRK-4 link: a local Unix-socket server in the PRK-4 plugin (non-audio thread, lock-free queue to
+      the audio thread, stable param ids = nih-plug ids), instance announce (track name if the host gives
+      it), param get/set/subscribe, preset-change and automation echo. Hub side: discovery + instance picker.
+- [ ] H3. PRK-4 SOUND page (tune, decay, p1, p2, drive, send / cut, level; ALGO, MODE, VCF, MUTE; SHIFT
+      layer ◂ALGO ◂MODE TRIG SOLO). Relative encoders, fader soft takeover, OLED param overlay.
+- [ ] H4. MIXER page + Hub-side SOLO (mutes others, restores). No pan (PRK-4 is mono).
+- [ ] H5. MOD page: LFO on/rate/level/wave/sync; destination only once confirmed in `prk4-engine`.
+- [ ] H6. SEQ page: 16 steps of selected voice, playhead, step hold + encoder = step lock
+      (probability, ratchet, micro, accent, tune, decay), length, pattern page. Needs PRK-4 seq over the link.
+- [ ] H7. PERFORM page: temporary offsets layer + RESET (never written to the preset).
+- [ ] H8. MASTER FX page: BBD (time, feedback, rate, depth, dark, long), send, comp threshold/amount, volume.
+- [ ] H9. AVOCADO DRUMS profile over its existing TCP link; AVOCADO DRUMS stops opening the LCXL3 itself
+      when the Hub is running (no two apps on one port).
+- [ ] H10. Ableton profile (hand the device back: DAW mode off, Hub releases the port), Generic MIDI
+      profile, instrument picker on the OLED (Mode button), `docs/MIDI_CHART.md`, profile import/export,
+      menu bar window (status, instances, mapping view, LED colours, diagnostics, restore defaults).
+
+## Out of scope for now
+Mapping editor GUI beyond JSON + MIDI Learn; Windows.

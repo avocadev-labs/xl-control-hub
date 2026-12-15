@@ -27,6 +27,12 @@ pub struct Instance {
 }
 
 impl Instance {
+    /// The pid from the socket name (`<pid>-<instance>`), which the stale rule checks; 0 if the
+    /// name does not carry one.
+    pub fn pid_from_key(&self) -> u32 {
+        super::stale::socket_pid(&self.path).unwrap_or(0)
+    }
+
     /// One line for the status log and the picker.
     pub fn label(&self) -> String {
         let track = self.track.as_deref().unwrap_or("no track name");

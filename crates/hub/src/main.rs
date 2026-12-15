@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use xl_control_hub::config::LOOP_PERIOD;
 use xl_control_hub::echo::EchoProfile;
-use xl_control_hub::link::{LinkManager, socket_dir};
+use xl_control_hub::link::{LinkService, LinkUpdate, socket_dir};
 use xl_control_hub::midi::MidirProvider;
 use xl_control_hub::{Hub, ProfileManager};
 
@@ -24,13 +24,19 @@ fn main() {
         unreachable!("one profile is always given");
     };
     let mut hub = Hub::new(MidirProvider::default(), profiles);
-    let mut link = socket_dir().map(LinkManager::new);
+    let link = socket_dir().and_then(|dir| match LinkService::start(dir) {
+        Ok(link) => Some(link),
+        Err(e) => {
+            eprintln!("xl-control-hub: no PRK-4 link thread: {e}");
+            None
+        }
+    });
     println!("xl-control-hub: waiting for the Launch Control XL 3 (Ctrl-C to quit)");
     while running.load(Ordering::SeqCst) {
         hub.tick(Instant::now());
         hub.take_status().iter().for_each(|line| println!("{line}"));
-        if let Some(link) = link.as_mut() {
-            tick_link(link, Instant::now());
+        if let Some(link) = link.as_ref() {
+            poll_link(link);
         }
         std::thread::sleep(LOOP_PERIOD);
     }
@@ -38,13 +44,19 @@ fn main() {
     hub.take_status().iter().for_each(|line| println!("{line}"));
 }
 
-/// Rescans PRK-4 instances, picks the first one when none is picked, prints the log.
-fn tick_link(link: &mut LinkManager, now: Instant) {
-    link.tick(now);
-    let unpicked = link.picked().is_none_or(|k| link.instances().iter().all(|i| i.key != k));
-    if let Some(first) = link.instances().first().filter(|_| unpicked) {
-        let key = first.key.clone();
-        link.pick(&key);
+/// Prints the link thread's log and picks the first instance when none (or a gone one) is picked.
+/// Never blocks: the link runs on its own thread.
+fn poll_link(link: &LinkService) {
+    for update in link.poll() {
+        match update {
+            LinkUpdate::Status(line) => println!("{line}"),
+            LinkUpdate::Instances { list, picked } => {
+                let unpicked = picked.is_none_or(|k| list.iter().all(|i| i.key != k));
+                if let Some(first) = list.first().filter(|_| unpicked) {
+                    link.pick(&first.key);
+                }
+            }
+            LinkUpdate::Reply(_) => {}
+        }
     }
-    link.take_status().iter().for_each(|line| println!("{line}"));
 }

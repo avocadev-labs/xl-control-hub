@@ -15,5 +15,8 @@ pub const OLED_FRAME_INTERVAL: Duration = Duration::from_millis(66);
 /// How often the PRK-4 link folder is rescanned for instances that appeared or went away.
 pub const LINK_SCAN: Duration = Duration::from_secs(1);
 
+/// How long the link thread sleeps waiting for a command between scans.
+pub const LINK_IDLE: Duration = Duration::from_millis(20);
+
 /// How long the hub waits for a PRK-4 instance's `hello` or reply.
 pub const LINK_TIMEOUT: Duration = Duration::from_millis(500);

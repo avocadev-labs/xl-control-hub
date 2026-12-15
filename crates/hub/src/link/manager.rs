@@ -1,10 +1,15 @@
 //! Instance discovery and the picker: rescans the socket folder, removes stale sockets, keeps the
-//! picked instance connected and reconnects when it reappears under the same key.
+//! picked instance connected and reconnects when it reappears under the same key. Known instances
+//! are kept while their file exists and their pid runs; only new files are connected to (each
+//! connection makes the plugin send a `hello`).
 
+use serde_json::Value;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use super::client::{Instance, LinkClient};
+use super::stale::{is_stale, pid_alive};
 use crate::config::LINK_SCAN;
 
 /// Known PRK-4 instances and the picked one.
@@ -36,6 +41,18 @@ impl LinkManager {
     /// The connection to the picked instance, when it is up.
     pub fn client(&mut self) -> Option<&mut LinkClient> {
         self.client.as_mut()
+    }
+
+    /// Sends a request to the picked instance. Any error drops the connection (the stream may be
+    /// mid-frame); the next tick reconnects.
+    pub fn request(&mut self, request: &Value) -> io::Result<Value> {
+        let client = self.client.as_mut().ok_or(io::ErrorKind::NotConnected)?;
+        let reply = client.request(request);
+        if let Err(e) = &reply {
+            self.client = None;
+            self.status.push(format!("link: dropped connection after request error: {e}"));
+        }
+        reply
     }
 
     /// Picks an instance by key and connects to it; `false` if no such instance is known.
@@ -82,8 +99,8 @@ impl LinkManager {
         let mut found = Vec::with_capacity(paths.len());
         for path in paths {
             match self.instances.iter().find(|i| i.path == path).cloned() {
-                Some(known) if Self::listens(&known) => found.push(known),
-                Some(_) => self.remove_stale(&path),
+                Some(known) if pid_alive(known.pid_from_key()) => found.push(known),
+                Some(_) => self.remove_if_stale(&path),
                 None => found.extend(self.probe(path)),
             }
         }
@@ -101,22 +118,18 @@ impl LinkManager {
                 self.status.push(format!("link: found {} [{}]", instance.label(), instance.key));
                 Some(instance)
             }
-            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
-                self.remove_stale(&path);
+            Err(_) => {
+                self.remove_if_stale(&path);
                 None
             }
-            Err(_) => None,
         }
     }
 
-    /// A known instance still listens (a crashed one leaves its file but refuses connections).
-    fn listens(known: &Instance) -> bool {
-        std::os::unix::net::UnixStream::connect(&known.path).is_ok()
-    }
-
-    fn remove_stale(&mut self, path: &Path) {
-        let _ = std::fs::remove_file(path);
-        self.status.push(format!("link: removed stale socket {}", path.display()));
+    /// Deletes `path` only under the shared stale rule (refused and its pid not running).
+    fn remove_if_stale(&mut self, path: &Path) {
+        if is_stale(path) && std::fs::remove_file(path).is_ok() {
+            self.status.push(format!("link: removed stale socket {}", path.display()));
+        }
     }
 
     fn connect_picked(&mut self) {

@@ -900,6 +900,7 @@ dependencies = [
  "avocado-lcxl3",
  "ctrlc",
  "midir",
+ "nix",
  "serde_json",
 ]
 

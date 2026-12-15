@@ -52,9 +52,12 @@ Replies come in request order; `changed`/`preset` may arrive between them.
   link runs on its own Hub thread, never on the controller loop.
 - `set` goes through nih-plug's `GuiContext` (begin/set/end, so host automation and undo see it), the
   only host-visible path nih-plug offers. With the panel open its ~30 Hz poll applies it; with the panel
-  closed (macOS) PRK-4 applies it on the host main queue with the context kept from the first panel open.
-  It fails with `panel-closed` only when the panel has not been opened since the instance was loaded,
-  while the instance is inactive, or after the host deactivated it (the kept context is dropped there
-  to free the instance); opening the panel once while active fixes it. PRK-4 `docs/DECISIONS.md` §35.
+  closed (macOS) PRK-4 applies it on the host main queue with the context kept when the panel was last
+  closed. That context is kept only if audio had been processed since the instance's last activation,
+  and the host's deactivate drops it (to free the instance; this relies on the host contract that an
+  instance whose audio ran is deactivated before it is destroyed). So closed-panel sets work once the panel
+  was open at least once while audio has been running since activation; otherwise (never opened, closed
+  before audio ran, after a deactivate or a state reload without audio) they fail with `panel-closed`,
+  and opening and closing the panel while audio runs fixes it. PRK-4 `docs/DECISIONS.md` §35.
 - `track` is always null: nih-plug does not expose the host's track name.
 - Echo latency ~33 ms (the plugin diffs parameter values at ~30 Hz on its link thread).

@@ -14,7 +14,7 @@ Run mode: auto
       `Profile` trait + `ProfileManager` (switch without reconnecting); diff-only LED and OLED renderers
       (send only changed state); page engine with native Page ◂ ▸; a test `EchoProfile`. Unit tests with a
       fake MIDI port. Hardware check listed, not claimed.
-- [ ] H2. PRK-4 link: a local Unix-socket server in the PRK-4 plugin (non-audio thread, lock-free queue to
+- [x] H2. PRK-4 link (sets need the PRK-4 panel open, see DECISIONS #6): a local Unix-socket server in the PRK-4 plugin (non-audio thread, lock-free queue to
       the audio thread, stable param ids = nih-plug ids), instance announce (track name if the host gives
       it), param get/set/subscribe, preset-change and automation echo. Hub side: discovery + instance picker.
 - [ ] H3. PRK-4 SOUND page (tune, decay, p1, p2, drive, send / cut, level; ALGO, MODE, VCF, MUTE; SHIFT

@@ -1,0 +1,194 @@
+//! PRK-4 link discovery and picker against fake PRK-4 sockets in a temporary folder.
+
+use serde_json::{Value, json};
+use std::os::unix::net::UnixListener;
+use std::path::{Path, PathBuf};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+use xl_control_hub::link::{LinkManager, LinkService, LinkUpdate, read_frame, write_frame};
+
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("xlch-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    dir
+}
+
+/// A socket key `<pid>-<n>` with this test process's pid, so the instance counts as running.
+fn key(n: u32) -> String {
+    format!("{}-{n}", std::process::id())
+}
+
+/// A pid that is not running (above macOS's pid range).
+const DEAD_PID: i32 = i32::MAX;
+
+/// Counts connections to a fake instance (each one costs the plugin a `hello`).
+type Connections = std::sync::Arc<std::sync::atomic::AtomicUsize>;
+
+/// A fake PRK-4 instance: sends `hello` to every connection and answers `get` with 0.5;
+/// answers `{"type": "hang"}` with half a frame and then silence.
+fn fake_prk4(dir: &Path, key: &str, track: Option<&str>) -> (PathBuf, JoinHandle<()>) {
+    let (path, thread, _) = fake_prk4_counted(dir, key, track);
+    (path, thread)
+}
+
+fn fake_prk4_counted(dir: &Path, key: &str, track: Option<&str>) -> (PathBuf, JoinHandle<()>, Connections) {
+    let path = dir.join(format!("{key}.sock"));
+    let connections = Connections::default();
+    let counter = connections.clone();
+    let listener = UnixListener::bind(&path).expect("bind");
+    let instance: u64 = key.rsplit('-').next().and_then(|n| n.parse().ok()).unwrap_or(1);
+    let hello = json!({"type": "hello", "v": 1, "plugin": "PRK-4", "version": "0.9.0",
+        "pid": 42, "instance": instance, "track": track});
+    let thread = std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if write_frame(&mut stream, hello.to_string().as_bytes()).is_err() {
+                continue;
+            }
+            std::thread::spawn(move || {
+                while let Ok(frame) = read_frame(&mut stream) {
+                    let req: Value = serde_json::from_slice(&frame).unwrap_or_default();
+                    if req["type"] == "hang" {
+                        let _ = std::io::Write::write_all(&mut stream, &[0, 0, 0, 9, b'{']);
+                        std::thread::sleep(Duration::from_secs(5));
+                        return;
+                    }
+                    let reply = json!({"type": "value", "id": req["id"], "value": 0.5});
+                    let _ = write_frame(&mut stream, reply.to_string().as_bytes());
+                }
+            });
+        }
+    });
+    (path, thread, connections)
+}
+
+fn scan(link: &mut LinkManager, at: &mut Instant) {
+    *at += Duration::from_secs(2);
+    link.tick(*at);
+}
+
+#[test]
+fn lists_instances_and_removes_only_dead_stale_sockets() {
+    let dir = temp_dir("list");
+    let (a, b) = (key(1), key(2));
+    let (_a, _ta) = fake_prk4(&dir, &a, Some("Drums"));
+    let (_b, _tb) = fake_prk4(&dir, &b, None);
+    // Refuses connections and its pid is gone: a crashed instance.
+    let stale = dir.join(format!("{DEAD_PID}-1.sock"));
+    drop(UnixListener::bind(&stale).expect("stale"));
+    // Refuses connections but its pid runs (launchd, pid 1): maybe still starting, kept.
+    let live_pid = dir.join("1-1.sock");
+    drop(UnixListener::bind(&live_pid).expect("live pid"));
+    // Our own pid is never removed.
+    let own = dir.join(format!("{}-99.sock", std::process::id()));
+    drop(UnixListener::bind(&own).expect("own"));
+    std::fs::write(dir.join("notes.txt"), "not a socket").expect("write");
+
+    let mut link = LinkManager::new(dir.clone());
+    link.tick(Instant::now());
+    let keys: Vec<&str> = link.instances().iter().map(|i| i.key.as_str()).collect();
+    assert_eq!(keys, [a.as_str(), b.as_str()]);
+    assert_eq!(link.instances()[0].track.as_deref(), Some("Drums"));
+    assert!(!stale.exists(), "dead stale socket removed");
+    assert!(live_pid.exists(), "socket of a running pid kept");
+    assert!(own.exists(), "own pid kept");
+    let log = link.take_status();
+    assert!(log.iter().any(|l| l.contains("Drums")), "{log:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn known_instances_are_not_reconnected_every_scan() {
+    let dir = temp_dir("noprobe");
+    let (_path, _thread, connections) = fake_prk4_counted(&dir, &key(1), None);
+    let mut link = LinkManager::new(dir.clone());
+    let mut at = Instant::now();
+    link.tick(at);
+    for _ in 0..5 {
+        scan(&mut link, &mut at);
+    }
+    assert_eq!(link.instances().len(), 1);
+    assert_eq!(connections.load(std::sync::atomic::Ordering::SeqCst), 1, "only the first probe connects");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn pick_connects_and_reconnects_when_the_instance_returns() {
+    let dir = temp_dir("pick");
+    let k = key(1);
+    let (path, _thread) = fake_prk4(&dir, &k, None);
+    let mut link = LinkManager::new(dir.clone());
+    let mut at = Instant::now();
+    link.tick(at);
+    assert!(!link.pick("nope"));
+    assert!(link.pick(&k));
+    let reply = link.request(&json!({"type": "get", "id": "tune_1"})).expect("reply");
+    assert_eq!(reply["value"], 0.5);
+
+    // The instance goes away (socket file removed on stop).
+    std::fs::remove_file(&path).expect("remove");
+    scan(&mut link, &mut at);
+    assert!(link.client().is_none());
+    assert!(link.instances().is_empty());
+    assert!(link.take_status().iter().any(|l| l.contains("went away")));
+
+    // It comes back under the same key: the pick is kept and the link reconnects.
+    let (_path, _thread) = fake_prk4(&dir, &k, None);
+    scan(&mut link, &mut at);
+    assert_eq!(link.picked(), Some(k.as_str()));
+    assert!(link.client().is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn request_error_drops_the_connection() {
+    let dir = temp_dir("drop");
+    let k = key(1);
+    let (_path, _thread) = fake_prk4(&dir, &k, None);
+    let mut link = LinkManager::new(dir.clone());
+    link.tick(Instant::now());
+    assert!(link.pick(&k));
+    assert!(link.request(&json!({"type": "hang"})).is_err(), "half a frame times out");
+    assert!(link.client().is_none(), "a stream left mid-frame is not reused");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Waits up to two seconds for an update matching `want`.
+fn wait_for(service: &LinkService, want: impl Fn(&LinkUpdate) -> bool) -> Option<LinkUpdate> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        if let Some(found) = service.poll().into_iter().find(|u| want(u)) {
+            return Some(found);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    None
+}
+
+#[test]
+fn service_runs_the_link_off_the_caller_thread() {
+    let dir = temp_dir("service");
+    let k = key(1);
+    let (_path, _thread) = fake_prk4(&dir, &k, None);
+    let service = LinkService::start(dir.clone()).expect("start");
+    let listed = wait_for(&service, |u| matches!(u, LinkUpdate::Instances { list, .. } if !list.is_empty()));
+    assert!(listed.is_some(), "instance reported");
+    service.pick(&k);
+    assert!(wait_for(&service, |u| matches!(u, LinkUpdate::Status(l) if l.contains("connected"))).is_some());
+
+    // A stuck instance: the caller's poll stays instant while the link thread waits it out.
+    service.request(json!({"type": "hang"}));
+    let started = Instant::now();
+    for _ in 0..20 {
+        let _ = service.poll();
+    }
+    assert!(started.elapsed() < Duration::from_millis(50), "poll never blocks");
+    let reply = wait_for(&service, |u| matches!(u, LinkUpdate::Reply(_)));
+    assert!(matches!(reply, Some(LinkUpdate::Reply(Err(_)))), "{reply:?}");
+
+    let stopped = Instant::now();
+    drop(service);
+    assert!(stopped.elapsed() < Duration::from_secs(1), "drop joins promptly");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -14,3 +14,9 @@
    notifications, so the hub lists ports once a second (`config::PRESENCE_POLL`) to detect plug and
    unplug; a failed send also counts as unplugged. OLED frames are ack-paced by the AvocadoDrums
    `DisplayManager` plus a 66 ms minimum gap (~15 fps). Page ◂ = previous page, ▸ = next.
+6. **PRK-4 link v1 (2026-12-15, H2).** Length-prefixed JSON over the per-instance socket,
+   `docs/LINK_PROTOCOL.md`. Values normalized 0..1, ids = nih-plug ids. The Hub rescans the folder
+   every `config::LINK_SCAN` (1 s), probes new sockets for `hello`, removes ones that refuse
+   connections, and keeps the picked instance by key (reconnects if it comes back). The headless
+   runner picks the first instance when none is picked; the real picker is H10. PRK-4 can only
+   apply `set` while its panel is open (nih-plug GuiContext): open product question for H3.

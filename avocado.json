@@ -1,0 +1,17 @@
+{
+  "$schema": "https://raw.githubusercontent.com/dorefraim-dev/AvocadoSync/main/docs/avocado.schema.json",
+  "id": "xl-control-hub",
+  "name": "XL Control Hub",
+  "type": "application",
+  "summary": "Owns the Launch Control XL 3 and routes it to one instrument at a time (headless runner until the menu bar app lands).",
+  "platforms": ["macOS"],
+  "architectures": ["arm64"],
+  "tags": ["HARDWARE COMPANION"],
+  "components": [
+    {"kind": "file", "path": "xl-control-hub", "destination": "~/.local/bin"}
+  ],
+  "build": {
+    "command": "cargo build --release -p xl-control-hub",
+    "products": ["target/release/xl-control-hub"]
+  }
+}

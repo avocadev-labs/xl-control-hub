@@ -1,0 +1,13 @@
+//! Tunable constants, in one place.
+
+use std::time::Duration;
+
+/// How often the hub checks the MIDI port list for hot-plug (connect and unplug). CoreMIDI change
+/// notifications are not exposed by midir, so a cheap 1 Hz port-list check is used instead.
+pub const PRESENCE_POLL: Duration = Duration::from_secs(1);
+
+/// Control loop period of the headless runner.
+pub const LOOP_PERIOD: Duration = Duration::from_millis(5);
+
+/// Minimum gap between OLED frames: the device acknowledges about 15 frames per second.
+pub const OLED_FRAME_INTERVAL: Duration = Duration::from_millis(66);

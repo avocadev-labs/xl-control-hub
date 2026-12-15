@@ -191,3 +191,11 @@ fn oled_frames_keep_the_minimum_gap() {
     rig.tick(70);
     assert_eq!(rig.sent().iter().filter(|m| is_frame(m)).count(), 2);
 }
+
+#[test]
+fn dropping_the_hub_turns_daw_mode_off() {
+    let rig = Rig::connected(1);
+    let wire = Rc::clone(&rig.wire);
+    drop(rig);
+    assert_eq!(wire.borrow().sent.last(), Some(&daw_mode(false)));
+}

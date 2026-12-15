@@ -8,7 +8,7 @@ Run mode: auto
 
 ## Tasks (each one PR-sized; check off when landed)
 
-- [x] H1. Hub skeleton: Rust workspace, `scripts/check.sh`, `scripts/land.sh`, `avocado.json`; depend on
+- [x] H1. Hub skeleton ([hardware check](HARDWARE_CHECK.md): not yet run): Rust workspace, `scripts/check.sh`, `scripts/land.sh`, `avocado.json`; depend on
       `avocado-lcxl3`, `avocado-display`, `avocado-hal` from AvocadoDrums by git rev `dbb2da3` (no copy);
       CoreMIDI device detect + reconnect (midir, port-name match `LCXL3 * DAW`), DAW mode on/off on exit;
       `Profile` trait + `ProfileManager` (switch without reconnecting); diff-only LED and OLED renderers

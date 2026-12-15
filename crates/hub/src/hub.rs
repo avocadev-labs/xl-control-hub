@@ -186,3 +186,10 @@ impl<P: PortProvider> Hub<P> {
         }
     }
 }
+
+/// Releases the controller even when the Hub is dropped without `shutdown()` (e.g. during a panic).
+impl<P: PortProvider> Drop for Hub<P> {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}

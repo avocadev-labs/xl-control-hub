@@ -54,7 +54,7 @@ Replies come in request order; `changed`/`preset` may arrive between them.
   only host-visible path nih-plug offers. With the panel open its ~30 Hz poll applies it; with the panel
   closed (macOS) PRK-4 applies it on the host main queue with the context kept from the first panel open.
   It fails with `panel-closed` only when the panel has not been opened since the instance was loaded,
-  or after the host deactivated the instance (the kept context is dropped there to free the instance);
-  opening the panel once fixes both. PRK-4 `docs/DECISIONS.md` §35.
+  while the instance is inactive, or after the host deactivated it (the kept context is dropped there
+  to free the instance); opening the panel once while active fixes it. PRK-4 `docs/DECISIONS.md` §35.
 - `track` is always null: nih-plug does not expose the host's track name.
 - Echo latency ~33 ms (the plugin diffs parameter values at ~30 Hz on its link thread).

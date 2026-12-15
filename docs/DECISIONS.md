@@ -10,3 +10,7 @@
    a lock-free queue. Chosen over MIDI CC (needs host routing, 7-bit, no feedback naming) and over
    OSC/UDP (no connection state). Multiple instances = multiple sockets, picked in the menu.
 4. **Only real parameters.** PRK-4 has no pan (mono out) and no solo param; SOLO is Hub-side muting.
+5. **Hot-plug by 1 Hz port-list check (2026-12-15).** midir exposes no CoreMIDI change
+   notifications, so the hub lists ports once a second (`config::PRESENCE_POLL`) to detect plug and
+   unplug; a failed send also counts as unplugged. OLED frames are ack-paced by the AvocadoDrums
+   `DisplayManager` plus a 66 ms minimum gap (~15 fps). Page ◂ = previous page, ▸ = next.

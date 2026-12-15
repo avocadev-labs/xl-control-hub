@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+members = ["crates/hub"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+# Pinned AvocadoDrums rev (hardware-verified LCXL3 protocol, see docs/DECISIONS.md #1).
+avocado-lcxl3 = { git = "https://github.com/dorefraim-dev/AvocadoDrums.git", rev = "dbb2da3186843fcfb011c74ebe22414409c74cdb" }
+avocado-display = { git = "https://github.com/dorefraim-dev/AvocadoDrums.git", rev = "dbb2da3186843fcfb011c74ebe22414409c74cdb" }
+avocado-hal = { git = "https://github.com/dorefraim-dev/AvocadoDrums.git", rev = "dbb2da3186843fcfb011c74ebe22414409c74cdb" }
+midir = "0.11"
+ctrlc = { version = "3", features = ["termination"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

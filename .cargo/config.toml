@@ -1,0 +1,3 @@
+# AvocadoDrums is private: fetch git deps with the git CLI so its credentials are used.
+[net]
+git-fetch-with-cli = true

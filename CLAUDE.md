@@ -6,5 +6,11 @@ AvocadoDrums `docs/LCXL3_PROTOCOL.md` (branch synth-track-order). Stack guidelin
 
 | Task | Command |
 |---|---|
-| Gate | `./scripts/check.sh` (added in H1) |
-| Land | `./scripts/land.sh <branch>` (added in H1) |
+| Gate | `./scripts/check.sh` (fmt, clippy -D warnings, tests, release build; quiet) |
+| Land | `./scripts/land.sh <branch>` (gate, merge --no-ff into main, push only if `origin` exists) |
+| Run (headless) | `cargo run --release -p xl-control-hub` (status log on stdout, Ctrl-C hands the device back) |
+| One test file | `cargo test -q -p xl-control-hub --test hub` |
+
+Layout: `crates/hub` (lib + thin `main.rs`); tests in `crates/hub/tests` with a fake MIDI port.
+Until the menu bar app (H10) the binary is a headless runner. AvocadoDrums is private:
+`.cargo/config.toml` fetches git deps with the git CLI.

@@ -1,0 +1,17 @@
+[package]
+name = "xl-control-hub"
+description = "Owns the Launch Control XL 3 and routes it to one instrument profile at a time."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+avocado-lcxl3.workspace = true
+avocado-display.workspace = true
+avocado-hal.workspace = true
+midir.workspace = true
+ctrlc.workspace = true
+
+[lints]
+workspace = true

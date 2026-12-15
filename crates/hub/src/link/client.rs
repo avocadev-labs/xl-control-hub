@@ -1,0 +1,108 @@
+//! One connection to a PRK-4 instance: length-prefixed JSON frames, `hello` on connect.
+
+use serde_json::Value;
+use std::io::{self, ErrorKind, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+
+use crate::config::LINK_TIMEOUT;
+
+/// Protocol version this hub speaks.
+pub const PROTOCOL_VERSION: u64 = 1;
+
+/// Largest frame accepted.
+const MAX_FRAME: usize = 1 << 20;
+
+/// A PRK-4 instance as announced in its `hello`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Instance {
+    /// Socket file stem, `<pid>-<instance>`; the key the picker uses.
+    pub key: String,
+    pub path: PathBuf,
+    pub pid: u64,
+    pub instance: u64,
+    /// Host track name, when the plugin knows it.
+    pub track: Option<String>,
+    pub version: String,
+}
+
+impl Instance {
+    /// One line for the status log and the picker.
+    pub fn label(&self) -> String {
+        let track = self.track.as_deref().unwrap_or("no track name");
+        format!("PRK-4 {} #{} ({track}, pid {})", self.version, self.instance, self.pid)
+    }
+}
+
+/// Writes one frame: 4-byte big-endian length, then the JSON bytes.
+pub fn write_frame(out: &mut impl Write, json: &[u8]) -> io::Result<()> {
+    let len = u32::try_from(json.len()).map_err(|_| io::Error::from(ErrorKind::InvalidInput))?;
+    out.write_all(&len.to_be_bytes())?;
+    out.write_all(json)?;
+    out.flush()
+}
+
+/// Reads one frame (blocking, subject to the stream's read timeout).
+pub fn read_frame(input: &mut impl Read) -> io::Result<Vec<u8>> {
+    let mut len = [0u8; 4];
+    input.read_exact(&mut len)?;
+    let len = u32::from_be_bytes(len) as usize;
+    if len > MAX_FRAME {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    let mut body = vec![0u8; len];
+    input.read_exact(&mut body)?;
+    Ok(body)
+}
+
+fn read_json(stream: &mut UnixStream) -> io::Result<Value> {
+    serde_json::from_slice(&read_frame(stream)?).map_err(|_| ErrorKind::InvalidData.into())
+}
+
+/// A connected PRK-4 instance.
+pub struct LinkClient {
+    stream: UnixStream,
+    pub instance: Instance,
+}
+
+impl LinkClient {
+    /// Connects and reads `hello`. Fails when nobody listens (stale file), the reply is not a
+    /// PRK-4 hello, or its protocol version differs.
+    pub fn connect(path: &Path) -> io::Result<Self> {
+        let mut stream = UnixStream::connect(path)?;
+        stream.set_read_timeout(Some(LINK_TIMEOUT))?;
+        stream.set_write_timeout(Some(LINK_TIMEOUT))?;
+        let hello = read_json(&mut stream)?;
+        let instance = parse_hello(path, &hello).ok_or(ErrorKind::InvalidData)?;
+        Ok(Self { stream, instance })
+    }
+
+    /// Sends a request and returns the next frame that is not a `changed`/`preset` event
+    /// (events that arrive in between are dropped until H3 handles them).
+    pub fn request(&mut self, request: &Value) -> io::Result<Value> {
+        write_frame(&mut self.stream, request.to_string().as_bytes())?;
+        loop {
+            let reply = read_json(&mut self.stream)?;
+            if !matches!(reply["type"].as_str(), Some("changed" | "preset")) {
+                return Ok(reply);
+            }
+        }
+    }
+}
+
+fn parse_hello(path: &Path, hello: &Value) -> Option<Instance> {
+    if hello["type"] != "hello" || hello["plugin"] != "PRK-4" {
+        return None;
+    }
+    if hello["v"].as_u64() != Some(PROTOCOL_VERSION) {
+        return None;
+    }
+    Some(Instance {
+        key: path.file_stem()?.to_str()?.to_owned(),
+        path: path.to_path_buf(),
+        pid: hello["pid"].as_u64()?,
+        instance: hello["instance"].as_u64()?,
+        track: hello["track"].as_str().map(str::to_owned),
+        version: hello["version"].as_str().unwrap_or("?").to_owned(),
+    })
+}

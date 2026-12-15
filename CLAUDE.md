@@ -12,5 +12,6 @@ AvocadoDrums `docs/LCXL3_PROTOCOL.md` (branch synth-track-order). Stack guidelin
 | One test file | `cargo test -q -p xl-control-hub --test hub` |
 
 Layout: `crates/hub` (lib + thin `main.rs`); tests in `crates/hub/tests` with a fake MIDI port.
+PRK-4 link (discovery + picker over Unix sockets): `crates/hub/src/link/`, `docs/LINK_PROTOCOL.md`.
 Until the menu bar app (H10) the binary is a headless runner. AvocadoDrums is private:
 `.cargo/config.toml` fetches git deps with the git CLI.

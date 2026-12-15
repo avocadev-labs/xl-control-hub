@@ -6,6 +6,7 @@ pub mod config;
 pub mod echo;
 pub mod hub;
 pub mod leds;
+pub mod link;
 pub mod manager;
 pub mod midi;
 pub mod oled;

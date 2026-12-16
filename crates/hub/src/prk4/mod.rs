@@ -290,7 +290,9 @@ impl Prk4Profile {
                 requests
             }
             VoiceButton::SoloClear => {
-                self.say("SOLO CLEAR".to_owned());
+                if self.mutes.solo().is_some() {
+                    self.say("SOLO CLEAR".to_owned());
+                }
                 self.mutes.clear_solo(now)
             }
         };
@@ -300,7 +302,7 @@ impl Prk4Profile {
         }
     }
 
-    /// Row-2 voice button LEDs: dark until PRK-4 reported mutes; MUTE lit when muted, SOLO lit on
+    /// Voice button LEDs (MIXER rows 1 and 2): dark until PRK-4 reported mutes; MUTE lit when muted, SOLO lit on
     /// the soloed voice, TRIG dim with a full flash on a hit.
     fn voice_button_led(&self, control: ControlId) -> Option<Option<Rgb>> {
         let (voice, button) = voice_button(self.page, control, self.shift)?;

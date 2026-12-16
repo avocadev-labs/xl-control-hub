@@ -288,3 +288,97 @@ fn events_between_replies_are_kept_and_read_without_blocking() {
     server.join().expect("server");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A fake instance that can quit: its listener closes, its open streams end, its file goes.
+struct QuittableFake {
+    path: PathBuf,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl QuittableFake {
+    fn start(dir: &Path, key: &str) -> Self {
+        let path = dir.join(format!("{key}.sock"));
+        let listener = UnixListener::bind(&path).expect("bind");
+        listener.set_nonblocking(true).expect("nonblocking");
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = stop.clone();
+        let hello = json!({"type": "hello", "v": 1, "plugin": "PRK-4", "version": "0.9.0", "pid": 42, "instance": 1});
+        let thread = std::thread::spawn(move || {
+            let mut streams = Vec::new();
+            while !flag.load(std::sync::atomic::Ordering::SeqCst) {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = write_frame(&mut stream, hello.to_string().as_bytes());
+                    let _ = stream.set_nonblocking(true);
+                    streams.push(stream);
+                }
+                for stream in &mut streams {
+                    if let Ok(frame) = read_frame(stream) {
+                        let req: Value = serde_json::from_slice(&frame).unwrap_or_default();
+                        let reply = json!({"type": "value", "id": req["id"], "value": 0.5});
+                        let _ = stream.set_nonblocking(false);
+                        let _ = write_frame(stream, reply.to_string().as_bytes());
+                        let _ = stream.set_nonblocking(true);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        });
+        Self { path, stop, thread: Some(thread) }
+    }
+
+    fn quit(mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+fn instances_are(service: &LinkService, keys: &[&str]) -> bool {
+    wait_for(service, |u| {
+        matches!(u, LinkUpdate::Instances { list, .. }
+            if list.iter().map(|i| i.key.as_str()).collect::<Vec<_>>() == keys)
+    })
+    .is_some()
+}
+
+#[test]
+fn service_finds_an_instance_started_after_it() {
+    let dir = temp_dir("late");
+    let service = LinkService::start(dir.clone()).expect("start");
+    assert!(instances_are(&service, &[]), "empty list first");
+    let k = key(1);
+    let fake = QuittableFake::start(&dir, &k);
+    assert!(instances_are(&service, &[&k]), "late instance reported within the rescan period");
+    service.pick(&k);
+    assert!(wait_for(&service, |u| *u == LinkUpdate::Connected).is_some(), "late instance linked");
+    drop(service);
+    fake.quit();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn service_drops_a_quit_instance_and_links_its_restart() {
+    let dir = temp_dir("restart");
+    let service = LinkService::start(dir.clone()).expect("start");
+    let first = format!("{}-1", std::process::id());
+    let fake = QuittableFake::start(&dir, &first);
+    assert!(instances_are(&service, &[&first]));
+    service.pick(&first);
+    assert!(wait_for(&service, |u| *u == LinkUpdate::Connected).is_some(), "first linked");
+    service.request(json!({"type": "get", "id": "tune_1"}));
+    fake.quit();
+    assert!(instances_are(&service, &[]), "quit instance dropped");
+    // The restart: a new pid, so a new key (this test's pid stands in for a running one).
+    let second = format!("{}-2", std::process::id());
+    let fake = QuittableFake::start(&dir, &second);
+    assert!(instances_are(&service, &[&second]), "restarted instance reported");
+    service.pick(&second);
+    assert!(wait_for(&service, |u| *u == LinkUpdate::Connected).is_some(), "restarted instance linked");
+    drop(service);
+    fake.quit();
+    let _ = std::fs::remove_dir_all(&dir);
+}

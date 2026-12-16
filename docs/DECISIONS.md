@@ -85,3 +85,20 @@
     then exits. Page tabs in the window are view-only (they do not move the device's page); LED colours
     are displayed, not edited (the mock-up shows no editor). The controller labels come from
     `prk4::view`, built from the same mapping functions the profile uses.
+
+11. **Settings import/export = the instrument choice, versioned (2026-12-16, H10c).** A "profile" file
+    holds the Hub's user-changeable state, which today is only `choice.json` (the support folder
+    otherwise holds `hub.lock`, the link sockets and AVOCADO DRUMS' lock; mappings are compiled in,
+    no user mapping file exists), so no other fields were invented. Format (`settings.rs`):
+    `{"format":"xl-control-hub-settings","schema":1,"app_version":"…","choice":"<--pick arg>"}`.
+    Import is strict: at most 4096 bytes (the reader stops past that), a JSON object with only those
+    keys, the right `format`, `schema` exactly 1 (a newer schema is refused, not half-read),
+    `app_version` informational (≤32 chars), the choice through `choice::parse_pick`. A later
+    setting adds a key and bumps `schema`. Apply = `choice::save` (tmp + rename), so a running Hub
+    picks it up through `ChoiceWatcher`; in the app the import goes through `Command::Pick` (same
+    save). CLI `--export <path>` / `--import <path>` need no `hub.lock` (like `--pick`); `--import`
+    prints the changes and applies. Window: Export/Import buttons in the Settings file panel; the
+    rfd panels and file I/O run on a short-lived worker thread, never in the IPC callback (PRK-4
+    DECISIONS §32), and the result returns through the event loop proxy. A valid import is shown as
+    a change list and applied only after Apply (`importApply` with `confirm:true`, accepted only
+    while the Rust-side `ImportGate` holds a validated import); errors show in the panel and log.

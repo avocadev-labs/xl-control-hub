@@ -44,7 +44,9 @@ Run mode: auto
       the DAW ports (DECISIONS #9). Return from a hand-back: `--pick auto` until H10b.
 - [x] H10b. Menu bar window (status, instances, instrument choice incl. taking the device back from Live,
       mapping view, LED colours, diagnostics, restore defaults).
-- [ ] H10c. Profile import/export.
+- [x] H10c. Profile import/export: one versioned settings JSON (today only the instrument choice;
+      mappings are compiled in), window Export/Import with preview + Apply, CLI `--export`/`--import`;
+      MIDI_CHART completed (DECISIONS #11). All H tasks done.
 
 ## Out of scope for now
 Mapping editor GUI beyond JSON + MIDI Learn; Windows.

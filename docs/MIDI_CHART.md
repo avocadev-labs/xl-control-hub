@@ -2,7 +2,20 @@
 
 What each Launch Control XL 3 control does per profile and page. Device messages (DAW mode, ch 16
 CCs, relative encoder rows) are in AvocadoDrums `docs/LCXL3_PROTOCOL.md`; PRK-4 ids and the link
-are in `docs/LINK_PROTOCOL.md`.
+are in `docs/LINK_PROTOCOL.md`. The PRK-4 tables follow `crates/hub/src/prk4/` (`mapping.rs`,
+`perform.rs`, `routes.rs`, `seq.rs`, `seq_page.rs`); checked against them on 2026-12-16 (H10c).
+
+**Which profile runs:** the instrument picked on the OLED or in the menu bar (remembered in
+`choice.json`) while it is available; otherwise automatic: a linked PRK-4 instance, then AVOCADO
+DRUMS while its link is up, then the Echo test profile. Mappings are compiled in; the only user
+setting is that choice (export/import: DECISIONS #11).
+
+| Profile | Pages (Page ◂ ▸) |
+|---|---|
+| PRK-4 | SOUND, MIXER, MOD, SEQ, PERFORM, MASTER FX |
+| AVOCADO DRUMS | its own pages (pass-through, Page buttons go to AVOCADO DRUMS) |
+| Echo | ECHO 1, ECHO 2 |
+| Ableton Live / Generic MIDI | none: the controller is handed back |
 
 ## PRK-4 · SOUND
 
@@ -194,17 +207,34 @@ MUTE all / Unmute stay dark until PRK-4 sent `mutes` and revert like any mute (`
 | (10 s without input) | Cancel |
 
 List: each PRK-4 instance (`PRK-4 "track"`, or `PRK-4 pid N`), AVOCADO DRUMS (while its link is up),
-ABLETON LIVE, GENERIC MIDI. While the picker is open, no control reaches the instrument.
+ABLETON LIVE, GENERIC MIDI. While the picker is open, no control reaches the instrument; the release
+of the press that selected is swallowed too. Open: Page ◂ ▸ and Track ◂ ▸ lit white, Play green.
+
+The menu bar item and window offer the same choices plus automatic.
+
+## AVOCADO DRUMS (pass-through)
+
+Every control, including Shift, Page ◂ ▸, Track ◂ ▸ and the Nav buttons, goes unchanged to AVOCADO
+DRUMS over its link as an input event; the OLED shows the frame AVOCADO DRUMS renders and the LEDs
+its colours, so its pages behave as when it owns the device (its own chart applies). Only Mode stays
+with the Hub (picker). Controls still held when the profile is left are released towards AVOCADO
+DRUMS. Nothing is sent while its link is down.
+
+## Echo (no instrument)
+
+Test profile, pages ECHO 1 / ECHO 2: the OLED shows the last control touched and its value (raw
+fader value, encoder delta, ON/OFF, TOUCH/LET GO). It changes nothing.
 
 ## Ableton Live
 
 The Hub sends LEDs off, display release `04 35 00`, DAW mode off `9F 0C 00`, then closes the
-`LCXL3 DAW` ports. Live's own Launch Control XL 3 script takes them over. Back: run `xl-control-hub --pick auto` in a
-terminal while the Hub runs; it writes `choice.json` and the running Hub reopens the device within
-a second. A remembered hand-back is applied at start before the ports are opened.
+`LCXL3 DAW` ports. Live's own Launch Control XL 3 script takes them over. Back: pick an instrument
+or AUTO in the menu bar item or window, or run `xl-control-hub --pick auto` while the Hub runs (it
+writes `choice.json`; the running Hub reopens the device within a second). The Hub cannot see Mode
+while handed back. A remembered hand-back is applied at start before the ports are opened.
 
 ## Generic MIDI
 
 Same release as Ableton Live; the device is back in Standalone and sends its current Custom mode on
-the `LCXL3 MIDI` port for any app. Back: `xl-control-hub --pick auto`, as above. `--pick` also
+the `LCXL3 MIDI` port for any app. Back: the menu bar, or `xl-control-hub --pick auto`, as above. `--pick` also
 takes `drums`, `ableton`, `generic` or `prk4:<pid>-<instance>`.

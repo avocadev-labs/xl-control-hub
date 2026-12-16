@@ -1,23 +1,26 @@
 //! Headless runner: connects to the Launch Control XL 3, prints a status log, and hands the device
-//! back on exit (Ctrl-C). The menu bar app comes in a later task. PRK-4 instances found over the
-//! link are listed in the log; with none picked, the first one is picked (the instance menu is
-//! H10). The PRK-4 profile runs while an instance is picked; otherwise the AVOCADO DRUMS profile
-//! while AVOCADO DRUMS answers on its link; the Echo profile otherwise. The instrument picker (H10)
-//! will make this a user choice. The hub holds `hub.lock` for its lifetime so AVOCADO DRUMS leaves
-//! the controller alone (DECISIONS #7).
+//! back on exit (Ctrl-C). The menu bar app comes in a later task. The instrument is the one picked
+//! on the OLED (Mode button, remembered in `choice.json`) while it is available; otherwise PRK-4 if
+//! an instance is linked, then AVOCADO DRUMS while its link is up, then the Echo profile. Picking
+//! Ableton Live or Generic MIDI hands the controller back; since the hub then cannot see the Mode
+//! button, `--pick auto` (or the menu bar, H10b) takes it back. The hub holds `hub.lock` for its
+//! lifetime so AVOCADO DRUMS leaves the controller alone (DECISIONS #7, #9).
 
 use std::cell::RefCell;
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+use xl_control_hub::choice::{self, Route, Target};
 use xl_control_hub::config::{DRUMS_ADDRESS, DRUMS_RELEASE_POLL, DRUMS_RELEASE_WARN, HUB_TAKEOVER_DELAY, LOOP_PERIOD};
 use xl_control_hub::drums::{DrumsLink, DrumsProfile, SharedDrums};
 use xl_control_hub::echo::EchoProfile;
-use xl_control_hub::link::{LinkService, LinkUpdate, socket_dir};
+use xl_control_hub::link::{Instance, LinkService, LinkUpdate, socket_dir};
 use xl_control_hub::lock::{HubLock, drums_holds_device, support_dir, wait_for_release};
 use xl_control_hub::midi::MidirProvider;
+use xl_control_hub::picker;
 use xl_control_hub::prk4::{LinkBridge, Prk4Profile, SharedBridge};
 use xl_control_hub::{Hub, ProfileManager};
 
@@ -26,7 +29,16 @@ const ECHO: usize = 0;
 const PRK4: usize = 1;
 const DRUMS: usize = 2;
 
+/// Command-line override that clears the remembered choice (automatic again).
+const PICK_AUTO_ARGS: [&str; 2] = ["--pick", "auto"];
+
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let pick_auto = args == PICK_AUTO_ARGS;
+    if !args.is_empty() && !pick_auto {
+        eprintln!("usage: xl-control-hub [--pick auto]");
+        std::process::exit(2);
+    }
     let running = Arc::new(AtomicBool::new(true));
     let flag = Arc::clone(&running);
     if let Err(e) = ctrlc::set_handler(move || flag.store(false, Ordering::SeqCst)) {
@@ -77,49 +89,87 @@ fn main() {
             None
         }
     });
-    let mut prk4_linked = false;
+    let mut choice = if pick_auto { None } else { choice::load(&dir) };
+    if pick_auto {
+        remember(&dir, None);
+    }
+    let mut links = Links::default();
     println!("xl-control-hub: waiting for the Launch Control XL 3 (Ctrl-C to quit)");
     while running.load(Ordering::SeqCst) {
         hub.tick(Instant::now());
         hub.take_status().iter().for_each(|line| println!("{line}"));
+        if let Some(pick) = hub.take_pick() {
+            choice = Some(pick);
+            remember(&dir, choice.as_ref());
+        }
         if let Some(link) = link.as_ref() {
-            prk4_linked = poll_link(link, &bridge).unwrap_or(prk4_linked);
+            poll_link(link, &bridge, &mut links);
         }
         drums.borrow_mut().poll(Instant::now());
         drums.borrow_mut().take_status().iter().for_each(|line| println!("{line}"));
-        let want = choose_profile(prk4_linked, drums.borrow().connected());
-        if hub.profiles().active() != want {
-            hub.switch_profile(want);
-        }
+        let drums_up = drums.borrow().connected();
+        let keys: Vec<String> = links.instances.iter().map(|i| i.key.clone()).collect();
+        let route = choice::resolve(choice.as_ref(), &keys, links.picked.as_deref(), drums_up);
+        hub.set_instruments(picker::entries(&links.instances, drums_up));
+        apply_route(&mut hub, link.as_ref(), &mut links, &route);
         std::thread::sleep(LOOP_PERIOD);
     }
     hub.shutdown();
     hub.take_status().iter().for_each(|line| println!("{line}"));
 }
 
-/// PRK-4 wins while an instance is linked, then AVOCADO DRUMS while its link is up, else Echo.
-fn choose_profile(prk4_linked: bool, drums_linked: bool) -> usize {
-    match (prk4_linked, drums_linked) {
-        (true, _) => PRK4,
-        (false, true) => DRUMS,
-        (false, false) => ECHO,
+/// What the PRK-4 link last reported: the instances and the picked one.
+#[derive(Default)]
+struct Links {
+    instances: Vec<Instance>,
+    picked: Option<String>,
+}
+
+/// Saves the choice, reporting (not failing) when the settings file cannot be written.
+fn remember(dir: &Path, choice: Option<&Target>) {
+    match choice::save(dir, choice) {
+        Ok(()) => println!("instrument choice: {choice:?}"),
+        Err(e) => eprintln!("xl-control-hub: cannot save the instrument choice: {e}"),
     }
 }
 
-/// Prints the link thread's log, picks the first instance when none (or a gone one) is picked,
-/// and moves values between the link and the PRK-4 profile. Never blocks: the link runs on its own
-/// thread. Returns whether any PRK-4 instance is listed, if the list changed.
-fn poll_link(link: &LinkService, bridge: &SharedBridge) -> Option<bool> {
-    let mut linked = None;
+/// Makes the hub run `route`: picks the PRK-4 instance, switches profile, or hands the controller back.
+fn apply_route(hub: &mut Hub<MidirProvider>, link: Option<&LinkService>, links: &mut Links, route: &Route) {
+    let (profile, current) = match route {
+        Route::Handback(kind) => {
+            // Echo is the idle profile: leaving PRK-4 or AVOCADO DRUMS releases what they hold.
+            if hub.profiles().active() != ECHO {
+                hub.switch_profile(ECHO);
+            }
+            hub.hand_back(*kind);
+            return;
+        }
+        Route::Prk4(key) => {
+            if links.picked.as_ref() != Some(key) {
+                link.inspect(|l| l.pick(key));
+                links.picked = Some(key.clone());
+            }
+            (PRK4, Some(Target::Prk4(key.clone())))
+        }
+        Route::Drums => (DRUMS, Some(Target::Drums)),
+        Route::Echo => (ECHO, None),
+    };
+    hub.resume();
+    hub.set_current(current);
+    if hub.profiles().active() != profile {
+        hub.switch_profile(profile);
+    }
+}
+
+/// Prints the link thread's log, records the instance list, and moves values between the link and
+/// the PRK-4 profile. Never blocks: the link runs on its own thread.
+fn poll_link(link: &LinkService, bridge: &SharedBridge, links: &mut Links) {
     for update in link.poll() {
         match update {
             LinkUpdate::Status(line) => println!("{line}"),
             LinkUpdate::Instances { list, picked } => {
-                let listed = picked.as_ref().is_some_and(|k| list.iter().any(|i| &i.key == k));
-                if let Some(first) = list.first().filter(|_| !listed) {
-                    link.pick(&first.key);
-                }
-                linked = Some(!list.is_empty());
+                links.instances = list;
+                links.picked = picked;
             }
             LinkUpdate::Connected => bridge.borrow_mut().reconnected(),
             LinkUpdate::Reply(Ok(frame)) | LinkUpdate::Event(frame) => bridge.borrow_mut().push(frame),
@@ -139,5 +189,4 @@ fn poll_link(link: &LinkService, bridge: &SharedBridge) -> Option<bool> {
     if bridge.take_relist() {
         link.request(serde_json::json!({"type": "list"}));
     }
-    linked
 }

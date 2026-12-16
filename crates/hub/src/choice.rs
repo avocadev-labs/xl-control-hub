@@ -1,0 +1,120 @@
+//! The user's instrument choice: what the picker can select, how it overrides the automatic
+//! choice (PRK-4 > AVOCADO DRUMS > Echo), and the small settings file that remembers it
+//! (`choice.json` in the support folder, validated on load; anything invalid = automatic).
+
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use crate::config::CHOICE_FILE;
+
+/// Longest PRK-4 instance key accepted from the settings file (`<pid>-<instance>`).
+const MAX_KEY_LEN: usize = 64;
+
+/// An instrument the user can pick.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// One PRK-4 plugin instance, by link key (`<pid>-<instance>`).
+    Prk4(String),
+    /// AVOCADO DRUMS over its link.
+    Drums,
+    /// The device goes back to Ableton Live's own control surface script.
+    Handback(Handback),
+}
+
+/// How the Hub gives the controller away. Both send the same release (LEDs off, display released,
+/// DAW mode off) and close the DAW ports; they differ in who takes over (docs/DECISIONS.md #9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handback {
+    /// Ableton Live's `Launch_Control_XL_3` script opens the DAW ports.
+    Ableton,
+    /// The device's own Custom mode on its MIDI port, for any app.
+    Generic,
+}
+
+impl Handback {
+    /// Status/picker name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ableton => "ABLETON LIVE",
+            Self::Generic => "GENERIC MIDI",
+        }
+    }
+}
+
+/// What the Hub should run right now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Route {
+    /// No instrument: the Echo test profile.
+    Echo,
+    /// The PRK-4 profile on this instance.
+    Prk4(String),
+    /// The AVOCADO DRUMS pass-through profile.
+    Drums,
+    /// Release the controller and keep off its ports.
+    Handback(Handback),
+}
+
+/// The route for `choice` given what is available. A chosen instrument wins while it is there;
+/// while it is gone the automatic order applies (PRK-4, keeping `current` if still listed, then
+/// AVOCADO DRUMS, then Echo) and the choice takes over again when it comes back.
+pub fn resolve(choice: Option<&Target>, prk4: &[String], current: Option<&str>, drums_up: bool) -> Route {
+    match choice {
+        Some(Target::Prk4(key)) if prk4.contains(key) => return Route::Prk4(key.clone()),
+        Some(Target::Drums) if drums_up => return Route::Drums,
+        Some(Target::Handback(kind)) => return Route::Handback(*kind),
+        _ => {}
+    }
+    let kept = current.and_then(|c| prk4.iter().find(|k| *k == c));
+    match kept.or(prk4.first()) {
+        Some(key) => Route::Prk4(key.clone()),
+        None if drums_up => Route::Drums,
+        None => Route::Echo,
+    }
+}
+
+/// Parses the settings file contents. `None` (automatic) for anything that is not a valid choice.
+pub fn parse(text: &str) -> Option<Target> {
+    let value: Value = serde_json::from_str(text).ok()?;
+    match value.get("choice")?.as_str()? {
+        "prk4" => value.get("instance")?.as_str().filter(|k| valid_key(k)).map(|k| Target::Prk4(k.into())),
+        "drums" => Some(Target::Drums),
+        "ableton" => Some(Target::Handback(Handback::Ableton)),
+        "generic" => Some(Target::Handback(Handback::Generic)),
+        _ => None,
+    }
+}
+
+/// The settings file contents for `choice` (`None` = automatic).
+pub fn serialize(choice: Option<&Target>) -> String {
+    let value = match choice {
+        None => json!({"choice": "auto"}),
+        Some(Target::Prk4(key)) => json!({"choice": "prk4", "instance": key}),
+        Some(Target::Drums) => json!({"choice": "drums"}),
+        Some(Target::Handback(Handback::Ableton)) => json!({"choice": "ableton"}),
+        Some(Target::Handback(Handback::Generic)) => json!({"choice": "generic"}),
+    };
+    value.to_string()
+}
+
+/// A link key as the link names sockets: `<digits>-<digits>`, short.
+fn valid_key(key: &str) -> bool {
+    let mut parts = key.split('-');
+    let digits = |p: Option<&str>| p.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    key.len() <= MAX_KEY_LEN && digits(parts.next()) && digits(parts.next()) && parts.next().is_none()
+}
+
+/// Loads the remembered choice from `dir`; missing, unreadable or invalid = automatic.
+pub fn load(dir: &Path) -> Option<Target> {
+    std::fs::read_to_string(dir.join(CHOICE_FILE)).ok().and_then(|t| parse(&t))
+}
+
+/// Saves `choice` to `dir` (write to a temporary file, then rename, so a crash never leaves half a file).
+pub fn save(dir: &Path, choice: Option<&Target>) -> Result<(), String> {
+    let path = dir.join(CHOICE_FILE);
+    let tmp = path.with_extension("json.tmp");
+    std::fs::create_dir_all(dir)
+        .and_then(|()| std::fs::write(&tmp, serialize(choice)))
+        .and_then(|()| std::fs::rename(&tmp, &path))
+        .map_err(|e| format!("{}: {e}", path.display()))
+}

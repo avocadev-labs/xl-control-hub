@@ -8,7 +8,7 @@ AvocadoDrums `docs/LCXL3_PROTOCOL.md` (branch synth-track-order). Stack guidelin
 |---|---|
 | Gate | `./scripts/check.sh` (fmt, clippy -D warnings, tests, release build; quiet) |
 | Land | `./scripts/land.sh <branch>` (gate, merge --no-ff into main, push only if `origin` exists) |
-| Run (headless) | `cargo run --release -p xl-control-hub` (status log on stdout, Ctrl-C hands the device back) |
+| Run (headless) | `cargo run --release -p xl-control-hub` (status log on stdout, Ctrl-C hands the device back; `-- --pick auto` forgets the picked instrument) |
 | One test file | `cargo test -q -p xl-control-hub --test hub` |
 
 Layout: `crates/hub` (lib + thin `main.rs`); tests in `crates/hub/tests` with a fake MIDI port.

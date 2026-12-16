@@ -39,9 +39,12 @@ Run mode: auto
 - [x] H9. AVOCADO DRUMS profile over its existing TCP link; AVOCADO DRUMS stops opening the LCXL3 itself
       when the Hub is running (no two apps on one port). Pass-through, `hub.lock` flock (DECISIONS #7).
       Picker (H10) should let the user choose AVOCADO DRUMS vs PRK-4 instead of the fixed priority.
-- [ ] H10. Ableton profile (hand the device back: DAW mode off, Hub releases the port), Generic MIDI
-      profile, instrument picker on the OLED (Mode button), `docs/MIDI_CHART.md`, profile import/export,
-      menu bar window (status, instances, mapping view, LED colours, diagnostics, restore defaults).
+- [x] H10a. Instrument picker on the OLED (Mode button; PRK-4 instances, AVOCADO DRUMS, Ableton Live,
+      Generic MIDI), remembered in `choice.json`; Ableton and Generic MIDI hand the device back and close
+      the DAW ports (DECISIONS #9). Return from a hand-back: `--pick auto` until H10b.
+- [ ] H10b. Menu bar window (status, instances, instrument choice incl. taking the device back from Live,
+      mapping view, LED colours, diagnostics, restore defaults).
+- [ ] H10c. Profile import/export.
 
 ## Out of scope for now
 Mapping editor GUI beyond JSON + MIDI Learn; Windows.

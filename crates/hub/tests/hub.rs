@@ -199,3 +199,55 @@ fn dropping_the_hub_turns_daw_mode_off() {
     drop(rig);
     assert_eq!(wire.borrow().sent.last(), Some(&daw_mode(false)));
 }
+
+/// Mode button in DAW mode: the device reports another surface mode (`B6 1E 02`).
+const MODE_PRESS: [u8; 3] = [0xB6, 0x1E, 0x02];
+
+#[test]
+fn mode_button_opens_picker_and_again_cancels() {
+    let mut rig = Rig::connected(1);
+    rig.hub.set_instruments(xl_control_hub::picker::entries(&[], false));
+    rig.input(&MODE_PRESS);
+    rig.tick(100);
+    assert!(rig.hub.picker_open());
+    assert!(rig.sent().contains(&daw_mode(true)), "the hub reclaims DAW Mixer after Mode");
+    rig.input(&[0xB6, 0x1E, 0x01]);
+    rig.tick(100);
+    assert!(rig.hub.picker_open(), "the DAW Mixer echo is not a Mode press");
+    rig.input(&MODE_PRESS);
+    rig.tick(100);
+    assert!(!rig.hub.picker_open());
+    assert_eq!(rig.hub.take_pick(), None);
+}
+
+#[test]
+fn picker_selection_is_reported_and_not_sent_to_profile() {
+    let mut rig = Rig::connected(1);
+    rig.hub.set_instruments(xl_control_hub::picker::entries(&[], false));
+    rig.input(&MODE_PRESS);
+    rig.input(&[0xB0, PAGE_DOWN, 0x7F]);
+    rig.input(&[0xB0, avocado_lcxl3::protocol::PLAY, 0x7F]);
+    rig.tick(100);
+    assert_eq!(rig.hub.profiles().page(), 0, "Page ▸ moved the picker, not the profile page");
+    let generic = xl_control_hub::choice::Target::Handback(xl_control_hub::choice::Handback::Generic);
+    assert_eq!(rig.hub.take_pick(), Some(generic));
+    assert!(!rig.hub.picker_open());
+}
+
+#[test]
+fn hand_back_releases_and_stays_off_until_resume() {
+    use xl_control_hub::choice::Handback;
+    let mut rig = Rig::connected(1);
+    rig.hub.hand_back(Handback::Ableton);
+    assert!(!rig.hub.connected());
+    assert_eq!(rig.sent().last(), Some(&daw_mode(false)));
+    let opens = rig.wire.borrow().opens;
+    rig.tick(5000);
+    rig.tick(5000);
+    assert_eq!(rig.wire.borrow().opens, opens, "never reopens the port while handed back");
+    rig.hub.hand_back(Handback::Ableton);
+    rig.hub.resume();
+    rig.tick(10);
+    assert!(rig.hub.connected());
+    assert_eq!(rig.hub.handed_back(), None);
+}

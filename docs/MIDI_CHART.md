@@ -1,0 +1,40 @@
+# MIDI chart
+
+What each Launch Control XL 3 control does per profile and page. Device messages (DAW mode, ch 16
+CCs, relative encoder rows) are in AvocadoDrums `docs/LCXL3_PROTOCOL.md`; PRK-4 ids and the link
+are in `docs/LINK_PROTOCOL.md`.
+
+## PRK-4 · SOUND
+
+All four voices at once, no voice selection: columns 1-2 = voice 1, 3-4 = voice 2, 5-6 = voice 3,
+7-8 = voice 4 (`_n` below = the voice number). Column A is the odd column, B the even one.
+LEDs use the voice colours V1 #ff7a1a, V2 #f2c14e, V3 #35c4b5, V4 #5b8cff (encoders dimmed by
+value). Values come back from PRK-4 (`changed`, `value`, `list` after `preset`), so mouse,
+automation and preset loads update LEDs, the OLED and fader targets. Nothing is sent on page entry.
+
+| Control | Param id | Message in | Behaviour |
+|---|---|---|---|
+| Encoder row 1, A | `tune_n` | relative CC | 1/128 per detent, clamped |
+| Encoder row 2, A | `decay_n` | relative CC | as above |
+| Encoder row 3, A | `p1_n` | relative CC | as above |
+| Encoder row 1, B | `p2_n` | relative CC | as above |
+| Encoder row 2, B | `drive_n` | relative CC | as above |
+| Encoder row 3, B | `send_n` | relative CC | as above |
+| Fader A | `cut_n` | absolute CC | soft takeover: sends only after reaching/crossing the value; OLED shows ▲/▼ until caught |
+| Fader B | `level_n` | absolute CC | as above |
+| Button row 1, A | `algo_n` | button CC | ALGO ▸: next position (wraps); SHIFT: ◂ ALGO |
+| Button row 1, B | `mode_n` | button CC | MODE ▸: next position (wraps); SHIFT: ◂ MODE |
+| Button row 2, A | `filter_n` | button CC | VCF LP → BP → HP (cycles); SHIFT (TRIG): unassigned |
+| Button row 2, B | none | button CC | MUTE: unassigned; SHIFT (SOLO): unassigned |
+
+Stepped params (ALGO, MODE, VCF) step through PRK-4's `steps` (positions = steps + 1).
+Touching or moving a control shows voice, parameter and PRK-4's `text` on the OLED for 1.5 s; the
+page name shows for 1 s on page entry. Knob traffic is coalesced: at most one pending `set` per
+param (latest value wins) on the link thread.
+
+**Unassigned (H3b):** PRK-4 has no mute parameter (`param_ids.txt`: per voice only tune, decay,
+p1, p2, cut, filter, drive, send, level, algo, mode) and link v1 has no trigger message. H3b needs
+in PRK-4: a `mute_n` BoolParam per voice (host-automatable, applied in the voice mixer) and a link
+`trig` request (`{"type":"trig","voice":n,"velocity":0..1}`, queued to the audio thread like a
+MIDI note); then MUTE toggles `mute_n`, SOLO mutes the other three and restores their earlier
+states, TRIG sends `trig`.

@@ -1,5 +1,7 @@
 //! What an instrument profile provides to the hub.
 
+use std::time::Instant;
+
 use avocado_hal::{Bitmap, ControlId, InputEvent, Rgb};
 
 /// Something a profile asks the hub to do after an input event.
@@ -15,6 +17,10 @@ pub trait Profile {
     fn name(&self) -> &str;
     /// Page names, at least one. Page ◂ ▸ steps through them.
     fn pages(&self) -> &[&'static str];
+    /// The page became visible (profile switch or Page ◂ ▸). Must not send any value.
+    fn enter(&mut self, _page: usize) {}
+    /// Called once per control-loop step before LEDs and OLED are rendered.
+    fn tick(&mut self, _now: Instant) {}
     /// Handles one control event on `page` (never Page ◂ ▸, which the page engine owns).
     fn handle(&mut self, page: usize, event: &InputEvent) -> Vec<Action>;
     /// Wanted LED colours on `page`; controls not listed are off.

@@ -1,0 +1,147 @@
+//! PRK-4 SOUND page: control mapping, value math, and the profile against a fake link bridge.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Instant;
+
+use avocado_hal::{ControlId, InputEvent, Nav};
+use serde_json::json;
+use xl_control_hub::Profile;
+use xl_control_hub::prk4::mapping::{Takeover, Target, VOICE_COLOURS, label, relative, step, target};
+use xl_control_hub::prk4::{LinkBridge, Prk4Profile, SharedBridge};
+
+fn enc(row: u8, col: u8) -> ControlId {
+    ControlId::Encoder { row, col }
+}
+
+fn btn(row: u8, col: u8) -> ControlId {
+    ControlId::Button { row, col }
+}
+
+fn knob(id: &str) -> Option<Target> {
+    Some(Target::Knob(id.into()))
+}
+
+#[test]
+fn columns_map_to_voices_and_params() {
+    assert_eq!(target(enc(0, 0), false), knob("tune_1"));
+    assert_eq!(target(enc(1, 0), false), knob("decay_1"));
+    assert_eq!(target(enc(2, 0), false), knob("p1_1"));
+    assert_eq!(target(enc(0, 1), false), knob("p2_1"));
+    assert_eq!(target(enc(1, 3), false), knob("drive_2"));
+    assert_eq!(target(enc(2, 7), true), knob("send_4"));
+    assert_eq!(target(ControlId::Fader(4), false), knob("cut_3"));
+    assert_eq!(target(ControlId::Fader(7), false), knob("level_4"));
+    assert_eq!(target(btn(0, 2), false), Some(Target::Step("algo_2".into(), 1)));
+    assert_eq!(target(btn(0, 2), true), Some(Target::Step("algo_2".into(), -1)));
+    assert_eq!(target(btn(0, 5), false), Some(Target::Step("mode_3".into(), 1)));
+    assert_eq!(target(btn(0, 5), true), Some(Target::Step("mode_3".into(), -1)));
+    assert_eq!(target(btn(1, 6), false), Some(Target::Step("filter_4".into(), 1)));
+    assert_eq!(label("p1_3"), "PARAM 1");
+}
+
+#[test]
+fn mute_trig_solo_are_unassigned() {
+    assert_eq!(target(btn(1, 1), false), None, "MUTE");
+    assert_eq!(target(btn(1, 0), true), None, "TRIG");
+    assert_eq!(target(btn(1, 1), true), None, "SOLO");
+    assert_eq!(target(ControlId::Nav(Nav::PageUp), false), None);
+}
+
+#[test]
+fn encoders_move_relatively_and_clamp() {
+    assert!((relative(0.5, 4) - (0.5 + 4.0 / 128.0)).abs() < 1e-9);
+    assert_eq!(relative(0.99, 10), 1.0);
+    assert_eq!(relative(0.01, -10), 0.0);
+}
+
+#[test]
+fn switches_step_through_positions_and_wrap() {
+    // ALGO: 4 positions, step_count 3.
+    assert!((step(0.0, 3, 1) - 1.0 / 3.0).abs() < 1e-9);
+    assert_eq!(step(1.0, 3, 1), 0.0);
+    assert_eq!(step(0.0, 3, -1), 1.0);
+    // VCF LP/BP/HP: step_count 2.
+    assert_eq!(step(0.5, 2, 1), 1.0);
+    assert_eq!(step(0.4, 0, 1), 0.4);
+}
+
+#[test]
+fn fader_catches_only_at_or_across_the_value() {
+    let mut t = Takeover::default();
+    assert!(!t.feed(0.1, 0.6));
+    assert_eq!(t.hint(0.6), Some(true));
+    assert!(!t.feed(0.3, 0.6));
+    assert!(t.feed(0.7, 0.6), "crossed");
+    assert_eq!(t.hint(0.6), None);
+    t.param_moved(0.71);
+    assert!(t.caught(), "own echo keeps it caught");
+    t.param_moved(0.2);
+    assert!(!t.caught(), "moved elsewhere releases");
+    assert_eq!(t.hint(0.2), Some(false));
+    let mut fresh = Takeover::default();
+    assert!(fresh.feed(0.61, 0.6), "inside the window");
+}
+
+fn profile_with_params() -> (Prk4Profile, SharedBridge, Instant) {
+    let bridge: SharedBridge = Rc::new(RefCell::new(LinkBridge::default()));
+    let mut profile = Prk4Profile::new(Rc::clone(&bridge));
+    let params = json!({"type": "params", "params": [
+        {"id": "tune_1", "name": "Tune", "value": 0.5, "text": "0.50", "steps": null},
+        {"id": "level_1", "name": "Level", "value": 0.8, "text": "0.80", "steps": null},
+        {"id": "algo_1", "name": "Algo", "value": 0.0, "text": "1", "steps": 3},
+    ]});
+    bridge.borrow_mut().push(params);
+    let now = Instant::now();
+    profile.tick(now);
+    (profile, bridge, now)
+}
+
+#[test]
+fn turns_are_coalesced_per_param_and_sent_relative() {
+    let (mut profile, bridge, _) = profile_with_params();
+    for _ in 0..5 {
+        profile.handle(0, &InputEvent::Relative { id: enc(0, 0), delta: 2 });
+    }
+    let sets = bridge.borrow_mut().take_sets();
+    assert_eq!(sets.len(), 1);
+    assert_eq!(sets[0].0, "tune_1");
+    assert!((sets[0].1 - (0.5 + 10.0 / 128.0)).abs() < 1e-9);
+}
+
+#[test]
+fn fader_sends_nothing_until_caught_and_page_entry_sends_nothing() {
+    let (mut profile, bridge, _) = profile_with_params();
+    profile.enter(0);
+    assert!(bridge.borrow_mut().take_sets().is_empty(), "no value on page entry");
+    let fader = |value: f32| InputEvent::Absolute { id: ControlId::Fader(1), value, raw: 0 };
+    profile.handle(0, &fader(0.2));
+    assert!(bridge.borrow_mut().take_sets().is_empty(), "not caught yet");
+    profile.handle(0, &fader(0.9));
+    assert_eq!(bridge.borrow_mut().take_sets(), vec![("level_1".to_string(), f64::from(0.9f32))]);
+}
+
+#[test]
+fn algo_steps_with_shift_back_and_link_changes_update_leds() {
+    let (mut profile, bridge, now) = profile_with_params();
+    profile.handle(0, &InputEvent::Pressed(btn(0, 0)));
+    assert!((bridge.borrow_mut().take_sets()[0].1 - 1.0 / 3.0).abs() < 1e-9);
+    profile.handle(0, &InputEvent::Pressed(ControlId::Nav(Nav::Shift)));
+    profile.handle(0, &InputEvent::Pressed(btn(0, 0)));
+    assert_eq!(bridge.borrow_mut().take_sets()[0].1, 0.0);
+
+    bridge.borrow_mut().push(json!({"type": "changed", "id": "tune_1", "value": 1.0}));
+    profile.tick(now);
+    let leds = profile.leds(0);
+    assert!(leds.contains(&(enc(0, 0), VOICE_COLOURS[0])), "full value = full colour");
+    let unassigned = |c: ControlId| !leds.iter().any(|(id, _)| *id == c);
+    assert!(unassigned(btn(1, 1)), "MUTE dark");
+}
+
+#[test]
+fn preset_event_asks_for_a_relist() {
+    let (mut profile, bridge, now) = profile_with_params();
+    bridge.borrow_mut().push(json!({"type": "preset", "rev": 3}));
+    profile.tick(now);
+    assert!(bridge.borrow_mut().take_relist());
+}

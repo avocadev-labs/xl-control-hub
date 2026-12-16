@@ -1,0 +1,283 @@
+//! `Prk4Profile`: the PRK-4 SOUND page (docs/MIDI_CHART.md). All four voices at once, two columns
+//! each. Values live in PRK-4 and come back over the link, so mouse, automation and preset changes
+//! update LEDs, OLED and fader takeover targets. The runner moves link traffic through a
+//! [`LinkBridge`]; the mapping math is in [`mapping`].
+
+pub mod mapping;
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Instant;
+
+use avocado_display::canvas::{Canvas, Ink};
+use avocado_hal::{Bitmap, ControlId, InputEvent, Nav, Rgb};
+use serde_json::Value;
+
+use crate::config::{OLED_OVERLAY_HOLD, PAGE_BANNER_HOLD};
+use crate::profile::{Action, Profile};
+use mapping::{Takeover, Target, VOICE_COLOURS, VOICES, label, relative, step, target, voice_of};
+
+const PAGES: [&str; 1] = ["SOUND"];
+
+/// Link traffic between the runner (which owns the `LinkService`) and the profile.
+#[derive(Debug, Default)]
+pub struct LinkBridge {
+    incoming: Vec<Value>,
+    sets: Vec<(String, f64)>,
+    relist: bool,
+}
+
+/// The bridge shared by the runner and the profile (both on the controller thread).
+pub type SharedBridge = Rc<RefCell<LinkBridge>>;
+
+impl LinkBridge {
+    /// A link reply or event (`params`, `value`, `changed`, `preset`) for the profile.
+    pub fn push(&mut self, frame: Value) {
+        self.incoming.push(frame);
+    }
+
+    /// Sets to send, one per parameter (latest value wins).
+    pub fn take_sets(&mut self) -> Vec<(String, f64)> {
+        std::mem::take(&mut self.sets)
+    }
+
+    /// True once after a `preset` event: the runner should send `list` again.
+    pub fn take_relist(&mut self) -> bool {
+        std::mem::take(&mut self.relist)
+    }
+
+    fn queue_set(&mut self, id: &str, value: f64) {
+        match self.sets.iter_mut().find(|(other, _)| other == id) {
+            Some(entry) => entry.1 = value,
+            None => self.sets.push((id.to_owned(), value)),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct Param {
+    value: f64,
+    text: Option<String>,
+    steps: Option<usize>,
+}
+
+impl Param {
+    /// PRK-4's display text, or a stand-in while only the value is known (after `changed`).
+    fn shown(&self) -> String {
+        match (&self.text, self.steps) {
+            (Some(text), _) => text.clone(),
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            (None, Some(steps)) => ((self.value * steps as f64).round() as usize + 1).to_string(),
+            #[allow(clippy::cast_possible_truncation)]
+            (None, None) => format!("{}%", (self.value * 100.0).round() as i32),
+        }
+    }
+}
+
+/// See the module documentation.
+pub struct Prk4Profile {
+    bridge: SharedBridge,
+    params: HashMap<String, Param>,
+    faders: [Takeover; VOICES * 2],
+    shift: bool,
+    now: Option<Instant>,
+    overlay: Option<(ControlId, String, Instant)>,
+    banner_until: Option<Instant>,
+}
+
+impl Prk4Profile {
+    /// A profile talking to PRK-4 through `bridge`.
+    pub fn new(bridge: SharedBridge) -> Self {
+        Self {
+            bridge,
+            params: HashMap::new(),
+            faders: [Takeover::default(); VOICES * 2],
+            shift: false,
+            now: None,
+            overlay: None,
+            banner_until: None,
+        }
+    }
+
+    fn value(&self, id: &str) -> Option<f64> {
+        self.params.get(id).map(|p| p.value)
+    }
+
+    fn apply_frame(&mut self, frame: &Value) {
+        match frame["type"].as_str() {
+            Some("params") => {
+                for p in frame["params"].as_array().into_iter().flatten() {
+                    self.update(p);
+                }
+            }
+            Some("value" | "changed") => self.update(frame),
+            Some("preset") => self.bridge.borrow_mut().relist = true,
+            _ => {}
+        }
+    }
+
+    /// Takes one parameter's `value` (and `text`, `steps` when present) from the link.
+    fn update(&mut self, frame: &Value) {
+        let (Some(id), Some(value)) = (frame["id"].as_str(), frame["value"].as_f64()) else {
+            return;
+        };
+        let param = self.params.entry(id.to_owned()).or_default();
+        param.value = value;
+        param.text = frame["text"].as_str().map(str::to_owned);
+        if let Some(steps) = frame["steps"].as_u64() {
+            param.steps = usize::try_from(steps).ok();
+        }
+        for (col, takeover) in self.faders.iter_mut().enumerate() {
+            let fader = u8::try_from(col).ok().map(ControlId::Fader);
+            if fader.and_then(|f| target(f, false)).is_some_and(|t| t.param() == id) {
+                takeover.param_moved(value);
+            }
+        }
+    }
+
+    /// Changes `id` locally (so LEDs and further turns follow at once) and queues the set.
+    fn set(&mut self, id: &str, value: f64) {
+        if let Some(param) = self.params.get_mut(id) {
+            param.value = value;
+            param.text = None;
+        }
+        self.bridge.borrow_mut().queue_set(id, value);
+    }
+
+    fn show(&mut self, control: ControlId, param: &str) {
+        if let Some(now) = self.now {
+            self.overlay = Some((control, param.to_owned(), now + OLED_OVERLAY_HOLD));
+        }
+    }
+
+    fn on_value_input(&mut self, event: &InputEvent) {
+        let Some(Target::Knob(id)) = target(event.id(), false) else {
+            return;
+        };
+        let Some(current) = self.value(&id) else {
+            return;
+        };
+        match *event {
+            InputEvent::Relative { delta, .. } => self.set(&id, relative(current, delta)),
+            InputEvent::Absolute { id: ControlId::Fader(col), value, .. } => {
+                let caught = self.faders.get_mut(usize::from(col)).is_some_and(|t| t.feed(f64::from(value), current));
+                if caught {
+                    self.set(&id, f64::from(value));
+                }
+            }
+            _ => {}
+        }
+        self.show(event.id(), &id);
+    }
+
+    fn on_press(&mut self, control: ControlId) {
+        let Some(Target::Step(id, dir)) = target(control, self.shift) else {
+            return;
+        };
+        let Some(Param { value, steps: Some(steps), .. }) = self.params.get(&id).cloned() else {
+            return;
+        };
+        self.set(&id, step(value, steps, dir));
+        self.show(control, &id);
+    }
+
+    fn led(&self, control: ControlId) -> Option<Rgb> {
+        let colour = VOICE_COLOURS[voice_of(control)?];
+        let target = target(control, self.shift)?;
+        match control {
+            #[allow(clippy::cast_possible_truncation)]
+            ControlId::Encoder { .. } => {
+                let value = self.value(target.param())?;
+                Some(colour.scaled((0.15 + 0.85 * value) as f32))
+            }
+            _ => Some(colour),
+        }
+    }
+
+    fn draw_overlay(&self, canvas: &mut Canvas<'_>, control: ControlId, id: &str) {
+        let voice = voice_of(control).map_or(0, |v| v + 1);
+        canvas.text(0, 0, &format!("V{voice} {}", label(id)), 1, Ink::On);
+        let param = self.params.get(id).cloned().unwrap_or_default();
+        canvas.text_centered(22, &param.shown(), 2, Ink::On);
+        let hint = match control {
+            ControlId::Fader(col) => self.faders.get(usize::from(col)).and_then(|t| t.hint(param.value)),
+            _ => None,
+        };
+        if let Some(up) = hint {
+            draw_arrow(canvas, 64, 54, up);
+        }
+    }
+}
+
+/// A filled 9 px wide, 5 px high triangle at (`cx`, `cy`): ▲ when `up`, ▼ otherwise.
+fn draw_arrow(canvas: &mut Canvas<'_>, cx: i32, cy: i32, up: bool) {
+    for row in 0..5 {
+        let y = if up { cy - 2 + row } else { cy + 2 - row };
+        canvas.hline(cx - row, cx + row, y, Ink::On);
+    }
+}
+
+impl Profile for Prk4Profile {
+    fn name(&self) -> &str {
+        "PRK-4"
+    }
+
+    fn pages(&self) -> &[&'static str] {
+        &PAGES
+    }
+
+    fn enter(&mut self, _page: usize) {
+        self.faders.iter_mut().for_each(Takeover::reset);
+        self.overlay = None;
+        self.banner_until = self.now.map(|now| now + PAGE_BANNER_HOLD);
+    }
+
+    fn tick(&mut self, now: Instant) {
+        let first = self.now.is_none();
+        self.now = Some(now);
+        if first {
+            self.banner_until = Some(now + PAGE_BANNER_HOLD);
+        }
+        let frames = std::mem::take(&mut self.bridge.borrow_mut().incoming);
+        frames.iter().for_each(|f| self.apply_frame(f));
+        if self.overlay.as_ref().is_some_and(|(_, _, until)| now >= *until) {
+            self.overlay = None;
+        }
+    }
+
+    fn handle(&mut self, _page: usize, event: &InputEvent) -> Vec<Action> {
+        match *event {
+            InputEvent::Pressed(ControlId::Nav(Nav::Shift)) => self.shift = true,
+            InputEvent::Released(ControlId::Nav(Nav::Shift)) => self.shift = false,
+            InputEvent::Pressed(control) => self.on_press(control),
+            InputEvent::Touched { id, on: true } => {
+                if let Some(t) = target(id, false) {
+                    self.show(id, t.param());
+                }
+            }
+            InputEvent::Relative { .. } | InputEvent::Absolute { .. } => self.on_value_input(event),
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    fn leds(&self, _page: usize) -> Vec<(ControlId, Rgb)> {
+        let encoders = (0..3).flat_map(|row| (0..8).map(move |col| ControlId::Encoder { row, col }));
+        let buttons = (0..2).flat_map(|row| (0..8).map(move |col| ControlId::Button { row, col }));
+        encoders.chain(buttons).filter_map(|c| self.led(c).map(|rgb| (c, rgb))).collect()
+    }
+
+    fn draw(&self, page: usize, bitmap: &mut Bitmap) {
+        let mut canvas = Canvas::new(bitmap);
+        let now = self.now;
+        if let Some((control, id, _)) = &self.overlay {
+            self.draw_overlay(&mut canvas, *control, id);
+        } else if self.banner_until.zip(now).is_some_and(|(until, now)| now < until) {
+            canvas.text_centered(24, PAGES[page], 2, Ink::On);
+        } else {
+            canvas.text(0, 0, &format!("PRK-4 {}", PAGES[page]), 1, Ink::On);
+            canvas.text_centered(28, "V1  V2  V3  V4", 1, Ink::On);
+        }
+    }
+}

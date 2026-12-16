@@ -16,6 +16,12 @@ ditto "$SRC" "$NEW"
 if pkill -TERM -f "$DEST/$BIN"; then
   for _ in $(seq 1 50); do pgrep -f "$DEST/$BIN" > /dev/null || break; sleep 0.1; done
 fi
+# A copy that is still running keeps hub.lock, so the new one would exit at once: stop here.
+if pgrep -f "$DEST/$BIN" > /dev/null; then
+  rm -rf "$NEW"
+  echo "install-app: the running XL Control Hub did not quit within 5 s; quit it from its menu and retry" >&2
+  exit 1
+fi
 rm -rf "$DEST"
 mv "$NEW" "$DEST"
 rm -rf "$SRC"

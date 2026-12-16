@@ -1,0 +1,287 @@
+//! Pure SEQ page values: one voice's 16 steps and track settings as PRK-4 reports them (link
+//! `pattern` event, PRK-4 panel form), PRK-4's step rules applied locally so our edits show at
+//! once and match PRK-4's echo, and the link `step` / `track` requests. No I/O, so it is unit tested.
+
+use serde_json::{Value, json};
+
+use super::mapping::relative;
+use super::routes::DESTS;
+
+/// Steps per voice.
+pub const STEPS: usize = 16;
+/// Chance values in PRK-4's PROB cycle order.
+pub const CHANCES: [f64; 5] = [1.0, 0.9, 0.5, 0.25, 0.1];
+/// Highest ratchet count.
+pub const MAX_RATCHET: u8 = 5;
+/// ODDS choices after OFF: the panel's ODDS1 (1 of n) then ODDS2 (n-1 of n).
+pub const ODDS: [(u8, u8); 8] = [(1, 2), (1, 3), (1, 4), (1, 8), (2, 3), (3, 4), (4, 5), (7, 8)];
+/// PRK-4 `RATES` labels by index (panel `RATEL`): 0..3 divide, 4 = x1, 5..7 multiply.
+pub const RATE_LABELS: [&str; 8] = ["/8", "/4", "/2", "/4/3", "x1", "x2", "x3/2", "x4"];
+/// DIVIDE encoder ladder (rate indices, x1 first, slower to the right).
+pub const DIVIDE: [usize; 5] = [4, 3, 2, 1, 0];
+/// MULTIPLY encoder ladder (rate indices, x1 first, faster to the right).
+pub const MULTIPLY: [usize; 4] = [4, 6, 5, 7];
+/// GROOVE encoder ladder: off (PRK-4 index 4), then A, B, C, RND.
+pub const GROOVES: [u8; 5] = [4, 0, 1, 2, 3];
+/// GROOVE labels by PRK-4 index.
+pub const GROOVE_LABELS: [&str; 5] = ["A", "B", "C", "RND", "OFF"];
+/// PLAY MODE labels by PRK-4 index.
+pub const DIR_LABELS: [&str; 4] = ["FWD", "BWD", "PP", "RND"];
+/// Highest shuffle level.
+pub const MAX_SHUFFLE: u8 = 15;
+
+/// One step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Step {
+    pub on: bool,
+    pub accent: bool,
+    pub prob: f64,
+    pub ratchet: u8,
+    pub cond: Option<(u8, u8)>,
+    /// Locks in [`DESTS`] order.
+    pub locks: [Option<f64>; 8],
+}
+
+impl Default for Step {
+    fn default() -> Self {
+        Self { on: false, accent: false, prob: 1.0, ratchet: 1, cond: None, locks: [None; 8] }
+    }
+}
+
+/// One voice's row: track settings (PRK-4 panel indices) and steps.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Row {
+    pub len: usize,
+    pub dir: u8,
+    pub rate: usize,
+    pub groove: u8,
+    pub shuffle: u8,
+    pub steps: [Step; STEPS],
+}
+
+impl Default for Row {
+    fn default() -> Self {
+        Self { len: STEPS, dir: 0, rate: 4, groove: 4, shuffle: 0, steps: [Step::default(); STEPS] }
+    }
+}
+
+/// A row-2 track setting on the SEQ page (encoder columns 1-6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting {
+    Len,
+    Shuffle,
+    Groove,
+    Divide,
+    Multiply,
+    PlayMode,
+}
+
+/// Row-2 settings by encoder column.
+pub const SETTINGS: [Setting; 6] =
+    [Setting::Len, Setting::Shuffle, Setting::Groove, Setting::Divide, Setting::Multiply, Setting::PlayMode];
+
+/// A row-2 step option while steps are held (encoder columns 1-3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepOption {
+    Chance,
+    Ratchet,
+    Odds,
+}
+
+/// Held-step row-2 options by encoder column.
+pub const STEP_OPTIONS: [StepOption; 3] = [StepOption::Chance, StepOption::Ratchet, StepOption::Odds];
+
+/// `index` moved by `dir` within `0..len`, clamped.
+fn nudge(index: usize, dir: i32, len: usize) -> usize {
+    let max = i64::try_from(len.saturating_sub(1)).unwrap_or(0);
+    let next = (i64::try_from(index).unwrap_or(0) + i64::from(dir)).clamp(0, max);
+    usize::try_from(next).unwrap_or(0)
+}
+
+/// A value rounded to f32, as PRK-4 stores and echoes it.
+#[allow(clippy::cast_possible_truncation)]
+fn as_stored(v: f64) -> f64 {
+    f64::from(v as f32)
+}
+
+impl Step {
+    /// Trig toggled: off resets the whole step (PRK-4 and panel rule).
+    #[must_use]
+    pub fn toggled(self) -> Self {
+        if self.on { Self::default() } else { Self { on: true, ..self } }
+    }
+
+    /// Accent toggled; accent on also turns the trig on.
+    #[must_use]
+    pub fn accent_toggled(self) -> Self {
+        let accent = !self.accent;
+        Self { accent, on: self.on || accent, ..self }
+    }
+
+    /// Option `option` moved one notch by `dir`.
+    #[must_use]
+    pub fn with_option(self, option: StepOption, dir: i32) -> Self {
+        match option {
+            StepOption::Chance => {
+                let i = CHANCES.iter().position(|c| (c - self.prob).abs() < 1e-6).unwrap_or(0);
+                let prob = CHANCES[nudge(i, dir, CHANCES.len())];
+                Self { prob, cond: if prob < 1.0 { None } else { self.cond }, ..self }
+            }
+            StepOption::Ratchet => {
+                let ratchet = nudge(usize::from(self.ratchet.max(1) - 1), dir, usize::from(MAX_RATCHET)) + 1;
+                Self { ratchet: u8::try_from(ratchet).unwrap_or(1), ..self }
+            }
+            StepOption::Odds => {
+                let i = self.cond.and_then(|c| ODDS.iter().position(|o| *o == c)).map_or(0, |i| i + 1);
+                let cond = nudge(i, dir, ODDS.len() + 1).checked_sub(1).map(|i| ODDS[i]);
+                Self { cond, prob: if cond.is_some() { 1.0 } else { self.prob }, ..self }
+            }
+        }
+    }
+
+    /// Lock `param` (index into [`DESTS`]) moved by `delta` detents from the lock or `base`.
+    #[must_use]
+    pub fn with_lock_turned(self, param: usize, delta: i16, base: f64) -> Self {
+        let mut locks = self.locks;
+        if let Some(slot) = locks.get_mut(param) {
+            *slot = Some(as_stored(relative(slot.unwrap_or(base), delta)));
+        }
+        Self { locks, ..self }
+    }
+
+    /// Lock `param` removed.
+    #[must_use]
+    pub fn without_lock(self, param: usize) -> Self {
+        let mut locks = self.locks;
+        if let Some(slot) = locks.get_mut(param) {
+            *slot = None;
+        }
+        Self { locks, ..self }
+    }
+
+    /// OLED text of an option (`CHANCE 50%`, `RATCHET 3`, `ODDS 1:4`).
+    pub fn option_label(self, option: StepOption) -> String {
+        match option {
+            #[allow(clippy::cast_possible_truncation)]
+            StepOption::Chance => format!("CHANCE {}%", (self.prob * 100.0).round() as i32),
+            StepOption::Ratchet => format!("RATCHET {}", self.ratchet),
+            StepOption::Odds => self.cond.map_or_else(|| "ODDS OFF".to_owned(), |(a, b)| format!("ODDS {a}:{b}")),
+        }
+    }
+
+    /// The link `step` request turning `old` into `self` (only the fields that differ).
+    pub fn request(self, old: Self, voice: usize, step: usize) -> Value {
+        let mut req = json!({"type": "step", "voice": voice + 1, "step": step + 1});
+        if self.on != old.on {
+            req["on"] = json!(self.on);
+        }
+        if self.accent != old.accent {
+            req["accent"] = json!(self.accent);
+        }
+        if self.prob != old.prob && self.on == old.on {
+            req["prob"] = json!(self.prob);
+        }
+        if self.ratchet != old.ratchet && self.on == old.on {
+            req["ratchet"] = json!(self.ratchet);
+        }
+        if self.cond != old.cond && self.on == old.on {
+            req["cond"] = self.cond.map_or(Value::Null, |(a, b)| json!([a, b]));
+        }
+        if let Some(i) = (0..DESTS.len()).find(|&i| self.locks[i] != old.locks[i] && self.on == old.on) {
+            req["lock"] = json!({"param": DESTS[i], "value": self.locks[i]});
+        }
+        req
+    }
+}
+
+impl Row {
+    /// Setting `setting` moved one notch by `dir`.
+    #[must_use]
+    pub fn with_setting(self, setting: Setting, dir: i32) -> Self {
+        let ladder = |ladder: &[usize], rate: usize| {
+            let i = ladder.iter().position(|r| *r == rate).unwrap_or(0);
+            ladder[nudge(i, dir, ladder.len())]
+        };
+        match setting {
+            Setting::Len => Self { len: nudge(self.len.max(1) - 1, dir, STEPS) + 1, ..self },
+            Setting::Shuffle => {
+                let shuffle = nudge(usize::from(self.shuffle), dir, usize::from(MAX_SHUFFLE) + 1);
+                Self { shuffle: u8::try_from(shuffle).unwrap_or(0), ..self }
+            }
+            Setting::Groove => {
+                let i = GROOVES.iter().position(|g| *g == self.groove).unwrap_or(0);
+                Self { groove: GROOVES[nudge(i, dir, GROOVES.len())], ..self }
+            }
+            Setting::Divide => Self { rate: ladder(&DIVIDE, self.rate), ..self },
+            Setting::Multiply => Self { rate: ladder(&MULTIPLY, self.rate), ..self },
+            Setting::PlayMode => {
+                let dir = nudge(usize::from(self.dir), dir, DIR_LABELS.len());
+                Self { dir: u8::try_from(dir).unwrap_or(0), ..self }
+            }
+        }
+    }
+
+    /// OLED text of a setting (`LEN 16`, `DIVIDE /2`).
+    pub fn setting_label(&self, setting: Setting) -> String {
+        let rate = RATE_LABELS.get(self.rate).copied().unwrap_or("?");
+        match setting {
+            Setting::Len => format!("LEN {}", self.len),
+            Setting::Shuffle => format!("SHUFFLE {}", self.shuffle),
+            Setting::Groove => format!("GROOVE {}", GROOVE_LABELS.get(usize::from(self.groove)).unwrap_or(&"?")),
+            Setting::Divide | Setting::Multiply => format!("RATE {rate}"),
+            Setting::PlayMode => format!("PLAY {}", DIR_LABELS.get(usize::from(self.dir)).unwrap_or(&"?")),
+        }
+    }
+
+    /// Whether `setting`'s LED is lit (DIVIDE/MULTIPLY only when the rate is on their side of x1).
+    pub fn setting_active(&self, setting: Setting) -> bool {
+        match setting {
+            Setting::Divide => DIVIDE[1..].contains(&self.rate),
+            Setting::Multiply => MULTIPLY[1..].contains(&self.rate),
+            Setting::Groove => self.groove != 4,
+            Setting::Shuffle => self.shuffle > 0,
+            Setting::Len => self.len < STEPS,
+            Setting::PlayMode => self.dir != 0,
+        }
+    }
+
+    /// The link `track` request for this row's settings on `voice` (0-based).
+    pub fn track_request(&self, voice: usize) -> Value {
+        json!({"type": "track", "voice": voice + 1, "len": self.len, "dir": self.dir, "rate": self.rate,
+            "groove": self.groove, "shuffle": self.shuffle})
+    }
+}
+
+/// Voice (0-based) and row of a `pattern` event; `None` if malformed.
+pub fn parse(frame: &Value) -> Option<(usize, Row)> {
+    let voice = usize::try_from(frame["voice"].as_u64()?).ok()?.checked_sub(1)?;
+    let t = &frame["track"];
+    let small = |v: &Value| v.as_u64().and_then(|n| u8::try_from(n).ok());
+    let len = usize::try_from(t["len"].as_u64()?).ok().filter(|l| (1..=STEPS).contains(l))?;
+    let rate = usize::try_from(t["rate"].as_u64()?).ok().filter(|r| *r < RATE_LABELS.len())?;
+    let list = t["steps"].as_array().filter(|s| s.len() == STEPS)?;
+    let mut steps = [Step::default(); STEPS];
+    for (slot, s) in steps.iter_mut().zip(list) {
+        let cond = match &s["cond"] {
+            Value::Null => None,
+            c => Some((small(&c[0])?, small(&c[1])?)),
+        };
+        let mut locks = [None; 8];
+        if let Some(map) = s["locks"].as_object() {
+            for (i, name) in DESTS.iter().enumerate() {
+                locks[i] = map.get(*name).and_then(Value::as_f64);
+            }
+        }
+        *slot = Step {
+            on: s["on"].as_bool()?,
+            accent: s["acc"].as_bool()?,
+            prob: s["prob"].as_f64()?,
+            ratchet: small(&s["rat"])?,
+            cond,
+            locks,
+        };
+    }
+    let row =
+        Row { len, dir: small(&t["dir"])?, rate, groove: small(&t["groove"])?, shuffle: small(&t["shuffle"])?, steps };
+    Some((voice, row))
+}

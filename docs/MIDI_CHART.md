@@ -97,3 +97,24 @@ host params).
 DEST/DEPTH stay dark and do nothing until PRK-4 sent `routes` (an older PRK-4 never does), are
 forgotten on a new connection, and revert to PRK-4's last report on `busy`/error or no echo
 within 1 s (the same pending logic as mutes, `prk4/pending.rs`).
+
+## PRK-4 · SEQ
+
+Page 4 (Page ▸ from MOD; menu colour #5fd38a). Approved mock-up (2026-12-16):
+https://claude.ai/artifact/EXgr18uS1TDF4JopyBWsJi (tabs "steps" and "hold a step"; RECORD is H6b).
+Steps live in PRK-4's saved pattern (link `step` / `track` / `pattern` / `playhead`, not host params).
+
+| Control | Behaviour |
+|---|---|
+| Track ◂ ▸ | select voice V1..V4 (lit where another voice exists). OLED `SEQ V2` |
+| Buttons row 1 / row 2 | steps 1-8 / 9-16 of the selected voice. Tap = trig on/off (off also clears accent, chance, ratchet, odds, locks); SHIFT + tap = accent on/off (turns the trig on). LED: empty = dark, steps 1-4 and 9-12 faintly lit; trig = voice colour dim; accent = full; playhead (only while PRK-4 plays) and held steps = white |
+| Encoder row 1, cols 1-8 | no step held: the voice's tune/decay/p1/p2/cut/drive/send/level (`<param>_n`, live, relative). Steps held: lock that param on the held steps, relative from the lock or the voice value; SHIFT + turn removes the lock. OLED `V2 STEP 9 CUT 0.62`. LED white while a held step has that lock |
+| Encoder row 2, cols 1-6 | no step held: LEN 1..16, SHUFFLE 0..15, GROOVE off/A/B/C/RND, DIVIDE (x1 → /4/3 → /2 → /4 → /8), MULTIPLY (x1 → x3/2 → x2 → x4), PLAY MODE FWD/BWD/PP/RND; one notch per turn event, clamped. DIVIDE and MULTIPLY share PRK-4's one `rate` (the panel's DIVIDE/MULTIPLY keys); each lit when the rate is on its side of x1 |
+| Encoder row 2, cols 1-3 (held) | CHANCE 100/90/50/25/10 %, RATCHET 1-5, ODDS off/1:2/1:3/1:4/1:8/2:3/3:4/4:5/7:8 (the panel's ODDS1/ODDS2). Chance below 100 % clears odds; odds set chance to 100 % |
+| Encoder row 3 | dark |
+| Faders 1-4 | `level_1`..`level_4`, soft takeover; faders 5-8 dark |
+| PLAY | dark: PRK-4's transport belongs to the host (standalone: its own PLAY), no link request |
+
+A step press only toggles on release, and not if an encoder turned while it was held (like the
+panel). The page is dark until PRK-4 sent all four `pattern` events, is forgotten on a new
+connection, and edits revert on `busy`/error or no echo within 1 s (`prk4/pending.rs`).

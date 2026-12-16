@@ -16,8 +16,10 @@ pub const SOUND: usize = 0;
 pub const MIXER: usize = 1;
 /// Page index of MOD.
 pub const MOD: usize = 2;
+/// Page index of SEQ (steps of one voice, `seq_page`).
+pub const SEQ: usize = 3;
 /// Page names, by index.
-pub const PAGES: [&str; 3] = ["SOUND", "MIXER", "MOD"];
+pub const PAGES: [&str; 4] = ["SOUND", "MIXER", "MOD", "SEQ"];
 
 /// Colour of the global LFO controls (MOD menu colour).
 pub const LFO_COLOUR: Rgb = Rgb(0xb0, 0x7c, 0xff);
@@ -149,6 +151,11 @@ pub fn is_global(param: &str) -> bool {
 /// What `id` drives on `page` with Shift held or not; `None` = not a parameter (MUTE, TRIG, SOLO
 /// are [`voice_button`]s) or a dark slot (MIXER LFO depth, SHIFT VCF off: PRK-4 has neither).
 pub fn target(page: usize, id: ControlId, shift: bool) -> Option<Target> {
+    if page == SEQ {
+        // SEQ: faders 1-4 = voice levels; encoders and buttons are `seq_page`'s.
+        let ControlId::Fader(col) = id else { return None };
+        return (usize::from(col) < VOICES).then(|| Target::Knob(param_id("level", usize::from(col))));
+    }
     let encoders = ENCODERS.get(page)?;
     match id {
         ControlId::Encoder { row, col } => {

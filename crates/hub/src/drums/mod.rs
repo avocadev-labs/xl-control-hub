@@ -24,12 +24,14 @@ const PAGES: [&str; 1] = ["DRUMS"];
 pub struct DrumsProfile {
     link: SharedDrums,
     led_controls: Vec<ControlId>,
+    /// Controls pressed and not yet released, so leaving the profile can release them.
+    held: Vec<ControlId>,
 }
 
 impl DrumsProfile {
     /// A profile drawing from and sending to `link`.
     pub fn new(link: SharedDrums) -> Self {
-        Self { link, led_controls: led_controls() }
+        Self { link, led_controls: led_controls(), held: Vec::new() }
     }
 }
 
@@ -46,7 +48,20 @@ impl Profile for DrumsProfile {
         true
     }
 
+    fn leave(&mut self) {
+        // Their releases will reach the next profile, so AVOCADO DRUMS would see them held forever.
+        let mut link = self.link.borrow_mut();
+        for id in self.held.drain(..) {
+            link.send_input(InputEvent::Released(id));
+        }
+    }
+
     fn handle(&mut self, _page: usize, event: &InputEvent) -> Vec<Action> {
+        match *event {
+            InputEvent::Pressed(id) if !self.held.contains(&id) => self.held.push(id),
+            InputEvent::Released(id) => self.held.retain(|h| *h != id),
+            _ => {}
+        }
         self.link.borrow_mut().send_input(*event);
         Vec::new()
     }

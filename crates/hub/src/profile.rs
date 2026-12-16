@@ -19,6 +19,9 @@ pub trait Profile {
     fn pages(&self) -> &[&'static str];
     /// The page became visible (profile switch or Page ◂ ▸). Must not send any value.
     fn enter(&mut self, _page: usize) {}
+    /// The profile stops being the active one (profile switch). Lets it finish what is in flight,
+    /// e.g. release controls still held, since their release events will go elsewhere.
+    fn leave(&mut self) {}
     /// True if Page ◂ ▸ go to the profile like any other button (an instrument with its own pages).
     fn owns_page_buttons(&self) -> bool {
         false

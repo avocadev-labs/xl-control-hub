@@ -51,6 +51,20 @@ pub const DRUMS_CONNECT_TIMEOUT: Duration = Duration::from_millis(200);
 /// leaves the controller alone while it is locked (docs/DECISIONS.md #7).
 pub const HUB_LOCK_FILE: &str = "hub.lock";
 
-/// How long the hub waits after taking the lock before opening the controller, so AVOCADO DRUMS
-/// (which re-checks the lock every 250 ms) has handed the device back first.
+/// How long the hub waits after taking the lock before opening the controller, so an AVOCADO DRUMS
+/// build without the release lock (which re-checks `hub.lock` every 250 ms) has handed the device back.
 pub const HUB_TAKEOVER_DELAY: Duration = Duration::from_millis(1000);
+
+/// Lock AVOCADO DRUMS holds in the hub's support folder exactly while it has the controller open; the
+/// hub does not open the controller while it is held (docs/DECISIONS.md #8).
+pub const DRUMS_DEVICE_LOCK_FILE: &str = "drums-device.lock";
+
+/// After this long still waiting for AVOCADO DRUMS to release the controller, the hub says so once.
+pub const DRUMS_RELEASE_WARN: Duration = Duration::from_secs(5);
+
+/// How often the hub re-checks the release lock while waiting.
+pub const DRUMS_RELEASE_POLL: Duration = Duration::from_millis(50);
+
+/// Most unsent bytes kept for the AVOCADO DRUMS link while its socket is full; beyond it the link is
+/// dropped and reconnected (AVOCADO DRUMS is not reading).
+pub const DRUMS_SEND_BUFFER: usize = 64 * 1024;

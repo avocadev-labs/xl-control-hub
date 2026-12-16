@@ -40,6 +40,9 @@ impl ProfileManager {
     pub fn switch_to(&mut self, index: usize) -> bool {
         let ok = index < self.profiles.len();
         if ok {
+            if index != self.active {
+                self.profiles[self.active].leave();
+            }
             self.active = index;
             let page = self.page();
             self.profiles[index].enter(page);

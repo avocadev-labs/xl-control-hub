@@ -8,7 +8,7 @@ use std::time::Instant;
 use avocado_hal::{Bitmap, InputEvent, Rgb};
 use avocado_link::{Decoder, PROTOCOL_VERSION, ToEditor, ToInstrument, encode_instrument, unpack_frame};
 
-use crate::config::{DRUMS_CONNECT_TIMEOUT, DRUMS_RETRY};
+use crate::config::{DRUMS_CONNECT_TIMEOUT, DRUMS_RETRY, DRUMS_SEND_BUFFER};
 
 /// See the module documentation.
 pub struct DrumsLink {
@@ -20,6 +20,10 @@ pub struct DrumsLink {
     frame: Option<Bitmap>,
     leds: Vec<Rgb>,
     status: Vec<String>,
+    /// Bytes the socket has not taken yet (it is non-blocking), at most [`DRUMS_SEND_BUFFER`].
+    outgoing: Vec<u8>,
+    /// The mismatched protocol version already reported, so retries stay quiet.
+    reported_mismatch: Option<u8>,
 }
 
 impl DrumsLink {
@@ -34,6 +38,8 @@ impl DrumsLink {
             frame: None,
             leds: Vec::new(),
             status: Vec::new(),
+            outgoing: Vec::new(),
+            reported_mismatch: None,
         }
     }
 
@@ -64,6 +70,7 @@ impl DrumsLink {
             self.try_connect(now);
         }
         self.read();
+        self.flush();
         while let Some(message) = self.decoder.next_for_editor() {
             match message {
                 Ok(message) => self.apply(message),
@@ -78,9 +85,26 @@ impl DrumsLink {
             return;
         }
         let bytes = encode_instrument(&ToInstrument::Input(event));
-        let result = self.stream.as_mut().map(|s| s.write_all(&bytes));
-        if let Some(Err(e)) = result {
-            self.drop_link(&format!("send failed: {e}"));
+        if self.outgoing.len() + bytes.len() > DRUMS_SEND_BUFFER {
+            return self.drop_link("AVOCADO DRUMS is not reading");
+        }
+        self.outgoing.extend_from_slice(&bytes);
+        self.flush();
+    }
+
+    /// Writes as much of the outgoing buffer as the socket takes now; the rest waits for the next call.
+    fn flush(&mut self) {
+        while !self.outgoing.is_empty() {
+            let Some(stream) = self.stream.as_mut() else { return };
+            match stream.write(&self.outgoing) {
+                Ok(0) => return self.drop_link("AVOCADO DRUMS closed the link"),
+                Ok(n) => {
+                    self.outgoing.drain(..n);
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return,
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) => return self.drop_link(&format!("send failed: {e}")),
+            }
         }
     }
 
@@ -115,10 +139,18 @@ impl DrumsLink {
         match message {
             ToEditor::Hello { version } if version == PROTOCOL_VERSION => {
                 self.ready = true;
+                self.reported_mismatch = None;
                 self.status.push(format!("AVOCADO DRUMS linked ({})", self.address));
             }
             ToEditor::Hello { version } => {
-                self.drop_link(&format!("protocol {version}, hub speaks {PROTOCOL_VERSION}"));
+                // One clear line per mismatched version; the retries every second stay quiet.
+                if self.reported_mismatch != Some(version) {
+                    self.reported_mismatch = Some(version);
+                    self.status.push(format!(
+                        "AVOCADO DRUMS speaks link protocol {version}, the hub {PROTOCOL_VERSION}: update the older app; retrying quietly"
+                    ));
+                }
+                self.drop_link("protocol mismatch");
             }
             ToEditor::Frame(bytes) => self.frame = Some(unpack_frame(&bytes)),
             ToEditor::Leds(colours) => self.leds = colours,
@@ -132,6 +164,7 @@ impl DrumsLink {
         }
         // Bytes read before the close belong to the dead connection.
         self.decoder = Decoder::default();
+        self.outgoing.clear();
         self.ready = false;
         self.frame = None;
         self.leds.clear();

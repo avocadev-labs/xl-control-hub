@@ -33,3 +33,15 @@
    device. AVOCADO DRUMS probes the lock (shared, non-blocking) every 250 ms: locked → it hands the
    device back exactly as on exit and keeps playing without it; unlocked → it opens the device again.
    A second Hub exits. Keeps decision #2 (one owner) without a socket handshake.
+8. **Positive release acknowledgement (2026-12-16, H9 review).** The 1 s delay alone let a stalled
+   AVOCADO DRUMS and the Hub both talk to the port. AVOCADO DRUMS now holds an exclusive `flock` on
+   `drums-device.lock` (same folder as `hub.lock`) exactly while it has the controller open: taken
+   *before* it opens the ports and re-checks `hub.lock`, released after it hands the device back.
+   After taking `hub.lock` and the delay, the Hub opens the controller only once that lock is free;
+   after `DRUMS_RELEASE_WARN` (5 s) it prints one status line and **keeps waiting** (never opens while
+   AVOCADO DRUMS claims the device; Ctrl-C quits). Not running or crashed = no lock = proceed. A file
+   lock rather than a link message: no wire change, so the pinned `avocado-link` rev stays valid and
+   either app can land first (an older AVOCADO DRUMS simply never holds the lock: delay-only as before).
+   Link hygiene from the same review: a protocol mismatch is reported once per version and retried
+   quietly; input is buffered (64 KiB) across partial non-blocking writes; leaving the AVOCADO DRUMS
+   profile sends `Released` for controls still held (`Profile::leave`).

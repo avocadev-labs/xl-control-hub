@@ -12,11 +12,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use xl_control_hub::config::{DRUMS_ADDRESS, HUB_TAKEOVER_DELAY, LOOP_PERIOD};
+use xl_control_hub::config::{DRUMS_ADDRESS, DRUMS_RELEASE_POLL, DRUMS_RELEASE_WARN, HUB_TAKEOVER_DELAY, LOOP_PERIOD};
 use xl_control_hub::drums::{DrumsLink, DrumsProfile, SharedDrums};
 use xl_control_hub::echo::EchoProfile;
 use xl_control_hub::link::{LinkService, LinkUpdate, socket_dir};
-use xl_control_hub::lock::{HubLock, support_dir};
+use xl_control_hub::lock::{HubLock, drums_holds_device, support_dir, wait_for_release};
 use xl_control_hub::midi::MidirProvider;
 use xl_control_hub::prk4::{LinkBridge, Prk4Profile, SharedBridge};
 use xl_control_hub::{Hub, ProfileManager};
@@ -33,15 +33,32 @@ fn main() {
         eprintln!("xl-control-hub: cannot install Ctrl-C handler: {e}");
         std::process::exit(1);
     }
-    let _lock = match support_dir().ok_or_else(|| "no HOME".to_string()).and_then(|d| HubLock::acquire(&d)) {
+    let Some(dir) = support_dir() else {
+        eprintln!("xl-control-hub: cannot take the hub lock: no HOME");
+        std::process::exit(1);
+    };
+    let _lock = match HubLock::acquire(&dir) {
         Ok(lock) => lock,
         Err(e) => {
             eprintln!("xl-control-hub: cannot take the hub lock: {e}");
             std::process::exit(1);
         }
     };
-    // AVOCADO DRUMS sees the lock and hands the controller back before the hub opens it.
+    // AVOCADO DRUMS sees the lock and hands the controller back; the hub opens it only once AVOCADO
+    // DRUMS' release lock is free (DECISIONS #8). The delay covers builds without that lock.
     std::thread::sleep(HUB_TAKEOVER_DELAY);
+    let released = wait_for_release(
+        || drums_holds_device(&dir),
+        &running,
+        DRUMS_RELEASE_WARN,
+        DRUMS_RELEASE_POLL,
+        |line| {
+            println!("xl-control-hub: {line}");
+        },
+    );
+    if !released {
+        return;
+    }
     let Ok(drums_address) = DRUMS_ADDRESS.parse() else { unreachable!("constant address") };
     let drums: SharedDrums = Rc::new(RefCell::new(DrumsLink::new(drums_address)));
     let bridge: SharedBridge = Rc::new(RefCell::new(LinkBridge::default()));

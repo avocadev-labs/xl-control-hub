@@ -1,7 +1,7 @@
 //! AVOCADO DRUMS profile against a fake link server on localhost: snapshot to device output, input
 //! to `Input` frames, Page buttons passed through, reconnect after a restart, and the hub lock.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::rc::Rc;
@@ -10,8 +10,11 @@ use std::time::{Duration, Instant};
 use avocado_hal::{Bitmap, ControlId, InputEvent, MidiProfile, Nav, Rgb};
 use avocado_lcxl3::{LaunchControlXl3, led_controls};
 use avocado_link::{Decoder, LED_COUNT, PROTOCOL_VERSION, ToEditor, ToInstrument, encode_editor, pack_frame};
+use std::sync::atomic::AtomicBool;
 use xl_control_hub::drums::{DrumsLink, DrumsProfile, SharedDrums};
-use xl_control_hub::lock::HubLock;
+
+use xl_control_hub::echo::EchoProfile;
+use xl_control_hub::lock::{HubLock, drums_holds_device, wait_for_release};
 use xl_control_hub::{Hub, MidiPort, PortProvider, Profile, ProfileManager};
 
 fn server() -> (TcpListener, SocketAddr) {
@@ -190,4 +193,123 @@ fn hub_lock_is_exclusive_and_released_on_drop() {
     drop(held);
     assert!(HubLock::acquire(&dir).is_ok());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn leaving_the_profile_releases_held_controls() {
+    let (listener, address) = server();
+    let link = linked(address);
+    link.borrow_mut().poll(Instant::now());
+    let mut stream = accept_with_snapshot(&listener);
+    poll_until(&link, DrumsLink::connected);
+    let Some(mut manager) =
+        ProfileManager::new(vec![Box::new(EchoProfile::default()), Box::new(DrumsProfile::new(Rc::clone(&link)))])
+    else {
+        unreachable!("two profiles");
+    };
+    assert!(manager.switch_to(1));
+    let shift = ControlId::Nav(Nav::Shift);
+    let pad = ControlId::Button { row: 0, col: 1 };
+    let tapped = ControlId::Button { row: 1, col: 4 };
+    for event in [
+        InputEvent::Pressed(shift),
+        InputEvent::Pressed(pad),
+        InputEvent::Pressed(tapped),
+        InputEvent::Released(tapped),
+    ] {
+        manager.handle(&event);
+    }
+    assert!(manager.switch_to(0));
+    let sent = read_inputs(&mut stream, 6);
+    assert_eq!(
+        sent[4..],
+        [ToInstrument::Input(InputEvent::Released(shift)), ToInstrument::Input(InputEvent::Released(pad))],
+        "only the still-held controls are released, once"
+    );
+}
+
+#[test]
+fn protocol_mismatch_is_reported_once_and_retried_quietly() {
+    let (listener, address) = server();
+    let link = linked(address);
+    let mut lines = Vec::new();
+    let mut later = Instant::now();
+    for _ in 0..3 {
+        // Each accept also proves the previous mismatched connection was dropped (no reconnect before).
+        link.borrow_mut().poll(later);
+        let (mut stream, _) = listener.accept().expect("accept");
+        stream.write_all(&encode_editor(&ToEditor::Hello { version: PROTOCOL_VERSION + 1 })).expect("hello");
+        let until = Instant::now() + Duration::from_millis(200);
+        while Instant::now() < until {
+            link.borrow_mut().poll(later);
+            lines.extend(link.borrow_mut().take_status());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        later += Duration::from_secs(5);
+    }
+    assert!(!link.borrow().connected());
+    assert_eq!(lines.len(), 1, "one clear line, then quiet retries: {lines:?}");
+    assert!(lines[0].contains("protocol"));
+}
+
+#[test]
+fn many_inputs_arrive_in_order_even_if_the_socket_fills() {
+    let (listener, address) = server();
+    let link = linked(address);
+    link.borrow_mut().poll(Instant::now());
+    let mut stream = accept_with_snapshot(&listener);
+    poll_until(&link, DrumsLink::connected);
+    // Written before the server reads anything: partial writes must be kept, not end the link.
+    let count = 4000;
+    for i in 0..count {
+        link.borrow_mut().send_input(InputEvent::Relative { id: ControlId::Fader(0), delta: (i % 100) as i16 });
+    }
+    let reader = std::thread::spawn(move || read_inputs(&mut stream, count));
+    let until = Instant::now() + Duration::from_secs(2);
+    while !reader.is_finished() && Instant::now() < until {
+        link.borrow_mut().poll(Instant::now());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let sent = reader.join().expect("reader");
+    assert!(link.borrow().connected(), "a full socket is not a dead link");
+    for (i, message) in sent.iter().enumerate() {
+        let delta = (i % 100) as i16;
+        assert_eq!(*message, ToInstrument::Input(InputEvent::Relative { id: ControlId::Fader(0), delta }));
+    }
+}
+
+#[test]
+fn hub_waits_for_avocado_drums_to_release_the_device() {
+    let dir = std::env::temp_dir().join(format!("xlhub-release-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    assert!(!drums_holds_device(&dir), "no file = not holding (AVOCADO DRUMS not running)");
+    let drums = std::fs::File::create(dir.join("drums-device.lock")).expect("file");
+    assert!(!drums_holds_device(&dir), "a stale file without a lock is not holding");
+    drums.lock().expect("lock");
+    assert!(drums_holds_device(&dir));
+    drop(drums);
+    assert!(!drums_holds_device(&dir), "the lock dies with its holder");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn release_wait_warns_once_then_keeps_waiting_until_released() {
+    let running = AtomicBool::new(true);
+    let checks = Cell::new(0);
+    let mut lines = Vec::new();
+    let released = wait_for_release(
+        || {
+            checks.set(checks.get() + 1);
+            checks.get() < 6
+        },
+        &running,
+        Duration::from_millis(2),
+        Duration::from_millis(1),
+        |line| lines.push(line.to_string()),
+    );
+    assert!(released);
+    assert_eq!(checks.get(), 6, "never proceeds while AVOCADO DRUMS still holds the device");
+    assert_eq!(lines.len(), 1, "one clear status line, not one per check");
+    let stopped = AtomicBool::new(false);
+    assert!(!wait_for_release(|| true, &stopped, Duration::ZERO, Duration::ZERO, |_| {}), "Ctrl-C ends the wait");
 }

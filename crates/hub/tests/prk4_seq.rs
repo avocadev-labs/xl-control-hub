@@ -3,12 +3,12 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use avocado_hal::{ControlId, InputEvent, Nav, Rgb};
 use serde_json::{Value, json};
 use xl_control_hub::Profile;
-use xl_control_hub::config::PRK4_MUTE_PENDING;
+use xl_control_hub::config::{PRK4_MUTE_PENDING, TRIG_FLASH};
 use xl_control_hub::prk4::mapping::{SEQ, Target, VOICE_COLOURS, target};
 use xl_control_hub::prk4::seq::{self, Row, Setting, Step, StepOption};
 use xl_control_hub::prk4::{LinkBridge, Prk4Profile, SharedBridge};
@@ -309,4 +309,42 @@ fn recording_encoder_locks_the_playing_trig() {
     p.handle(SEQ, &turn(0, 4, 1));
     assert!(bridge.borrow_mut().take_requests().is_empty());
     assert_eq!(bridge.borrow_mut().take_sets().len(), 1);
+}
+
+#[test]
+fn pad_flash_ends_after_trig_flash() {
+    let (mut p, _, now) = profile(true);
+    arm(&mut p);
+    press(&mut p, btn(3));
+    assert_eq!(led(&p, btn(3)), Some(Rgb::WHITE));
+    p.tick(now + TRIG_FLASH + Duration::from_millis(1));
+    assert_eq!(led(&p, btn(3)), Some(VOICE_COLOURS[1].scaled(0.3)));
+}
+
+#[test]
+fn stopped_playhead_after_playing_writes_no_step() {
+    let (mut p, bridge, now) = profile(true);
+    playhead(&mut p, &bridge, now, [6, 2, -1, 0]);
+    playhead(&mut p, &bridge, now, [-1, -1, -1, -1]);
+    arm(&mut p);
+    press(&mut p, btn(2));
+    assert_eq!(bridge.borrow_mut().take_requests(), vec![json!({"type": "trig", "voice": 2, "velocity": 0.7})]);
+}
+
+#[test]
+fn record_survives_a_track_change_and_pads_keep_their_voices() {
+    let (mut p, bridge, _) = profile(true);
+    arm(&mut p);
+    p.handle(SEQ, &InputEvent::Pressed(ControlId::Nav(Nav::TrackNext)));
+    assert!(p.seq_recording());
+    press(&mut p, btn(1));
+    assert_eq!(bridge.borrow_mut().take_requests(), vec![json!({"type": "trig", "voice": 1, "velocity": 0.7})]);
+}
+
+#[test]
+fn record_cannot_be_armed_before_the_pattern_is_known() {
+    let (mut p, _, _) = profile(false);
+    arm(&mut p);
+    assert!(!p.seq_recording());
+    assert_eq!(led(&p, ControlId::Nav(Nav::Record)), None);
 }

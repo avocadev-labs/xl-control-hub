@@ -130,4 +130,6 @@ step under the playhead with the pad's accent, PRK-4's own REC rule (panel `reco
 rounding, no micro; a step already on, accent or not, is left alone). Encoder row 1 while
 recording: if the selected voice's playing step has a trig, the turn locks that param on it
 (panel `voiceSet`); otherwise it edits the sound as usual. Written steps are not shown in pad
-view; RECORD again returns to the step view.
+view; RECORD again returns to the step view. The playhead reaches the Hub at most ~30 times a
+second, so a hit just after a step boundary can land on the previous step (same as PRK-4's own
+REC in its window).

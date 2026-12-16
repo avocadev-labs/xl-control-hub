@@ -351,7 +351,8 @@ impl Prk4Profile {
         leds
     }
 
-    /// Whether RECORD is armed on the SEQ page.
+    /// Whether RECORD is armed on the SEQ page. Public only so the integration tests in
+    /// `tests/prk4_seq.rs` can observe it; the hub itself reads the LED instead.
     pub fn seq_recording(&self) -> bool {
         self.seq.recording()
     }

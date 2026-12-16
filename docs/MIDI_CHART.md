@@ -156,3 +156,30 @@ cleared when PRK-4 loads a state. Same voice columns and colours as SOUND (cols 
 Offset controls stay dark until PRK-4 sent `offsets` (an older PRK-4 never does), are forgotten on a
 new connection, and revert on `busy`/error or no echo within 1 s (`prk4/pending.rs`). Values travel
 on a 1/256 grid so PRK-4's f32 echo compares exactly.
+
+## PRK-4 · MASTER FX
+
+Page 6 (Page ▸ from PERFORM; menu colour #5bc8ff). Approved mock-up "Page 6 · MASTER FX": a global
+page, not split in four. Same param plumbing as SOUND: encoders relative (1/128 per detent), faders
+absolute with soft takeover, pending sets confirmed by PRK-4's `changed` echo, OLED `BBD TIME <PRK-4
+text>`. A param on both an encoder and a fader shares one value: an encoder turn makes the fader
+catch again (as MIXER's FX send). Nothing is sent on page entry. LEDs #5bc8ff; encoders brighter
+with the value, switches lit when on.
+
+| Control | Param | Behaviour |
+|---|---|---|
+| Encoder row 1, cols 1-4 | `bbd_time`, `bbd_feedback`, `bbd_rate`, `bbd_depth` | relative |
+| Encoder row 1, cols 5-6 | `bbd_dark`, `bbd_long` | switch: turn right = on, left = off |
+| Encoder row 1, cols 7-8 | `master_send`, `master_threshold` | relative (SEND, COMP THR) |
+| Encoder row 2, cols 1-2 | `master_amount`, `master_volume` | relative (COMP AMOUNT, VOLUME); cols 3-8 dark |
+| Encoder row 3 | — | dark |
+| Faders 1-5 | `bbd_time`, `bbd_feedback`, `master_send`, `master_threshold`, `master_amount` | soft takeover |
+| Faders 6-7 | — | dark |
+| Fader 8 | `master_volume` | soft takeover |
+| Button row 1, cols 1-2 | `bbd_long`, `bbd_dark` | toggle; lit when on |
+| Button row 1, col 8 | — | Tap: dark. PRK-4 keeps its standalone tempo in saved state, but the link has no request to set it |
+| Button row 2, col 1 | `mute` ×4 | MUTE all (not a toggle); lit while all are muted. Ends solo |
+| Button row 2, col 2 | `mute` ×4 | Unmute all; lit while any is muted. Ends solo |
+| Button row 2, cols 7-8 | — | Stop / Play: dark, the host controls transport (as SEQ PLAY) |
+
+MUTE all / Unmute stay dark until PRK-4 sent `mutes` and revert like any mute (`prk4/mutes.rs`).

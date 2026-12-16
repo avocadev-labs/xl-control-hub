@@ -2,6 +2,7 @@
 //! instrument menu, and the webview window. Pushes the session's state to the window ~10 times a
 //! second; everything the window or menu sends is validated (`ipc`, `choice::parse_pick`) first.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -17,10 +18,12 @@ use wry::{WebView, WebViewBuilder};
 use xl_control_hub::choice;
 use xl_control_hub::lock::HubLock;
 use xl_control_hub::session::Command;
+use xl_control_hub::settings;
 use xl_control_hub_app::hub_thread::{self, HubThread};
 use xl_control_hub_app::ipc::{self, Request, RestoreGate};
 use xl_control_hub_app::menu::{self, Entry};
 use xl_control_hub_app::quit;
+use xl_control_hub_app::settings_dialog::{DialogWorker, ImportGate, NativeDialogs, Outcome};
 use xl_control_hub_app::view::{UpdateFilter, mapping_json};
 
 /// How often the menu and window are refreshed from the session.
@@ -33,10 +36,11 @@ const SHUTDOWN_WAIT: Duration = Duration::from_secs(3);
 enum UserEvent {
     Ipc(String),
     Menu(MenuEvent),
+    Dialog(Outcome),
 }
 
 /// Runs until Quit; never returns.
-pub fn run(hub: HubThread, running: Arc<AtomicBool>, lock: HubLock) -> ! {
+pub fn run(hub: HubThread, running: Arc<AtomicBool>, lock: HubLock, dir: PathBuf) -> ! {
     let mut event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     event_loop.set_activation_policy(ActivationPolicy::Accessory);
     let proxy = event_loop.create_proxy();
@@ -44,7 +48,15 @@ pub fn run(hub: HubThread, running: Arc<AtomicBool>, lock: HubLock) -> ! {
     MenuEvent::set_event_handler(Some(move |event| {
         let _ = menu_proxy.send_event(UserEvent::Menu(event));
     }));
-    let mut shell = Shell { hub: Some(hub), running, proxy: Some(proxy), lock: Some(lock), ..Shell::default() };
+    let mut shell = Shell {
+        hub: Some(hub),
+        running,
+        proxy: Some(proxy),
+        lock: Some(lock),
+        dir,
+        dialogs: Some(DialogWorker::new(Arc::new(NativeDialogs))),
+        ..Shell::default()
+    };
     event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::WaitUntil(Instant::now() + REFRESH);
         match &event {
@@ -52,6 +64,7 @@ pub fn run(hub: HubThread, running: Arc<AtomicBool>, lock: HubLock) -> ! {
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => shell.refresh(),
             Event::UserEvent(UserEvent::Ipc(body)) => shell.ipc(body),
             Event::UserEvent(UserEvent::Menu(event)) => shell.menu_click(event.id.0.as_str(), target),
+            Event::UserEvent(UserEvent::Dialog(outcome)) => shell.dialog_done(outcome.clone()),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => shell.hide(),
             _ => {}
         }
@@ -74,6 +87,10 @@ struct Shell {
     window: Option<(Window, WebView)>,
     pushed: UpdateFilter,
     restore: RestoreGate,
+    /// Support folder (`choice.json`), read for export and the import diff.
+    dir: PathBuf,
+    dialogs: Option<DialogWorker>,
+    import: ImportGate,
 }
 
 impl Shell {
@@ -136,9 +153,75 @@ impl Shell {
             Ok(Request::RestoreDefaultsRequest) => self.restore.request(Instant::now()),
             Ok(Request::RestoreDefaults) if self.restore.confirm(Instant::now()) => self.send(Command::RestoreDefaults),
             Ok(Request::RestoreDefaults) => self.error("restore defaults rejected: not requested first"),
+            Ok(Request::ExportSettings) => self.export_settings(),
+            Ok(Request::ImportSettings) => self.import_settings(),
+            Ok(Request::ImportApply) => match self.import.confirm() {
+                Some(new) => self.send(Command::Pick(new.choice)),
+                None => self.error("import rejected: no validated import is pending"),
+            },
+            Ok(Request::ImportCancel) => {
+                self.import.cancel();
+                self.status("import cancelled");
+            }
             Ok(Request::Hide) => self.hide(),
             Ok(Request::Quit) => self.running.store(false, Ordering::SeqCst),
             Err(e) => self.error(&format!("window message rejected: {e}")),
+        }
+    }
+
+    fn export_settings(&mut self) {
+        let current = settings::current(&self.dir);
+        let proxy = self.proxy.clone();
+        let started = self.dialogs.as_ref().is_some_and(|d| d.export(current, move |o| deliver(proxy, o)));
+        if !started {
+            self.error("a settings dialog is already open");
+        }
+    }
+
+    fn import_settings(&mut self) {
+        let proxy = self.proxy.clone();
+        let started = self.dialogs.as_ref().is_some_and(|d| d.import(move |o| deliver(proxy, o)));
+        if !started {
+            self.error("a settings dialog is already open");
+        }
+    }
+
+    /// A dialog finished: report it; a valid import with changes waits for the window's confirmation.
+    fn dialog_done(&mut self, outcome: Outcome) {
+        match outcome {
+            Outcome::Cancelled => {}
+            Outcome::Exported(path) => self.status(&format!("settings exported to {}", path.display())),
+            Outcome::ExportFailed(e) => self.dialog_failed("Export", &e),
+            Outcome::ImportFailed(e) => self.dialog_failed("Import", &e),
+            Outcome::Import { path, settings: new } => {
+                let changes = settings::changes(&settings::current(&self.dir), &new);
+                if changes.is_empty() {
+                    self.status(&format!("import {}: nothing changes", path.display()));
+                    return;
+                }
+                self.import.hold(new);
+                self.show_import(&serde_json::json!({"path": path.display().to_string(), "changes": changes}));
+            }
+        }
+    }
+
+    fn dialog_failed(&self, operation: &str, error: &str) {
+        self.error(error);
+        self.show_import(&serde_json::json!({"error": error, "operation": operation}));
+    }
+
+    /// Shows an import preview or error in the window (if it is open).
+    fn show_import(&self, info: &serde_json::Value) {
+        if let Some((_, webview)) = self.window.as_ref()
+            && let Err(e) = webview.evaluate_script(&format!("window.hubImport && window.hubImport({info})"))
+        {
+            self.error(&format!("window update failed: {e}"));
+        }
+    }
+
+    fn status(&self, line: &str) {
+        if let Some(hub) = self.hub.as_ref() {
+            hub_thread::lock(&hub.shared).status(line);
         }
     }
 
@@ -214,6 +297,13 @@ impl Shell {
         self.window = None;
         self.tray = None;
         self.lock = None;
+    }
+}
+
+/// Hands a dialog outcome to the event loop (the worker thread cannot touch the window).
+fn deliver(proxy: Option<EventLoopProxy<UserEvent>>, outcome: Outcome) {
+    if let Some(proxy) = proxy {
+        let _ = proxy.send_event(UserEvent::Dialog(outcome));
     }
 }
 

@@ -1,16 +1,20 @@
 //! The app's boundary and view models: IPC validation, the status item menu, the mapping JSON and
 //! the shared state the window reads.
 
+use std::path::PathBuf;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
 use tao::event::{Event, StartCause};
 use xl_control_hub::choice::{Handback, Target};
 use xl_control_hub::config::SNAPSHOT_LOG_LINES;
+use xl_control_hub::settings::Settings;
 use xl_control_hub_app::hub_thread::{self, Shared};
 use xl_control_hub_app::ipc::{self, MAX_MESSAGE, RESTORE_CONFIRM_WINDOW, Request, RestoreGate};
 use xl_control_hub_app::menu::{self, Entry};
 use xl_control_hub_app::quit;
+use xl_control_hub_app::settings_dialog::{DialogWorker, FileDialogs, ImportGate, Outcome};
 use xl_control_hub_app::view::{REPUSH, UpdateFilter, mapping_json};
 
 #[test]
@@ -182,4 +186,85 @@ fn every_quit_path_shuts_down() {
     assert!(!quit::must_shut_down(&init, true));
     assert!(quit::must_shut_down(&init, false), "menu, window and SIGTERM clear running");
     assert!(quit::must_shut_down(&Event::<()>::LoopDestroyed, true), "NSApplication terminate");
+}
+
+#[test]
+fn ipc_settings_messages() {
+    assert_eq!(ipc::parse(r#"{"type":"exportSettings"}"#), Ok(Request::ExportSettings));
+    assert_eq!(ipc::parse(r#"{"type":"importSettings"}"#), Ok(Request::ImportSettings));
+    assert_eq!(ipc::parse(r#"{"type":"importApply","confirm":true}"#), Ok(Request::ImportApply));
+    assert_eq!(ipc::parse(r#"{"type":"importCancel"}"#), Ok(Request::ImportCancel));
+    for bad in [r#"{"type":"importApply"}"#, r#"{"type":"importApply","confirm":"yes"}"#, r#"{"type":"importFile"}"#] {
+        assert!(ipc::parse(bad).is_err(), "{bad}");
+    }
+}
+
+/// Fake panels: fixed answers, no AppKit.
+struct FakeDialogs(Option<PathBuf>);
+
+impl FileDialogs for FakeDialogs {
+    fn save_path(&self) -> Option<PathBuf> {
+        self.0.clone()
+    }
+    fn open_path(&self) -> Option<PathBuf> {
+        self.0.clone()
+    }
+}
+
+fn run(worker_path: Option<PathBuf>, job: impl FnOnce(&DialogWorker, mpsc::Sender<Outcome>) -> bool) -> Outcome {
+    let worker = DialogWorker::new(Arc::new(FakeDialogs(worker_path)));
+    let (tx, rx) = mpsc::channel();
+    assert!(job(&worker, tx));
+    rx.recv_timeout(Duration::from_secs(5)).unwrap()
+}
+
+#[test]
+fn dialog_worker_exports_imports_and_refuses() {
+    let dir = std::env::temp_dir().join(format!("xlch-app-dialog-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("s.json");
+    let current = Settings { choice: Some(Target::Drums) };
+    let out = run(Some(path.clone()), |w, tx| w.export(current.clone(), move |o| tx.send(o).unwrap()));
+    assert_eq!(out, Outcome::Exported(path.clone()));
+    let out = run(Some(path.clone()), |w, tx| w.import(move |o| tx.send(o).unwrap()));
+    assert_eq!(out, Outcome::Import { path: path.clone(), settings: current });
+    std::fs::write(&path, "{\"format\":\"x\"}").unwrap();
+    let out = run(Some(path), |w, tx| w.import(move |o| tx.send(o).unwrap()));
+    assert!(matches!(out, Outcome::ImportFailed(e) if e.starts_with("import refused")));
+    assert_eq!(run(None, |w, tx| w.import(move |o| tx.send(o).unwrap())), Outcome::Cancelled);
+}
+
+#[test]
+fn import_gate_applies_only_a_held_import_once() {
+    let mut gate = ImportGate::default();
+    assert_eq!(gate.confirm(), None);
+    gate.hold(Settings { choice: None });
+    assert_eq!(gate.confirm(), Some(Settings { choice: None }));
+    assert_eq!(gate.confirm(), None);
+    gate.hold(Settings { choice: None });
+    gate.cancel();
+    assert_eq!(gate.confirm(), None);
+}
+
+/// Panels that panic: the worker must free itself and report a failure, not lock the dialogs.
+struct PanickingDialogs;
+
+impl FileDialogs for PanickingDialogs {
+    fn save_path(&self) -> Option<PathBuf> {
+        panic!("panel crashed")
+    }
+    fn open_path(&self) -> Option<PathBuf> {
+        panic!("panel crashed")
+    }
+}
+
+#[test]
+fn dialog_worker_survives_a_panicking_panel() {
+    let worker = DialogWorker::new(Arc::new(PanickingDialogs));
+    let (tx, rx) = mpsc::channel();
+    assert!(worker.export(Settings { choice: None }, move |o| tx.send(o).unwrap()));
+    assert!(matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Outcome::ExportFailed(_)));
+    let (tx, rx) = mpsc::channel();
+    assert!(worker.import(move |o| tx.send(o).unwrap()), "busy flag must be cleared");
+    assert!(matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Outcome::ImportFailed(_)));
 }

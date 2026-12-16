@@ -18,6 +18,7 @@ pub mod prk4;
 pub mod profile;
 pub mod runner;
 pub mod session;
+pub mod settings;
 pub mod snapshot;
 pub mod transport;
 

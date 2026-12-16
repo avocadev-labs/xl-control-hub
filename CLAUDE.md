@@ -9,6 +9,7 @@ AvocadoDrums `docs/LCXL3_PROTOCOL.md` (branch synth-track-order). Stack guidelin
 | Gate | `./scripts/check.sh` (fmt, clippy -D warnings, tests, release build; quiet) |
 | Land | `./scripts/land.sh <branch>` (gate, merge --no-ff into main, push only if `origin` exists) |
 | Run (headless) | `cargo run --release -p xl-control-hub` (status log on stdout, Ctrl-C hands the device back; `-- --pick auto|drums|ableton|generic|prk4:<key>` writes `choice.json`; a running hub applies it within 1 s) |
+| Settings file | `cargo run --release -p xl-control-hub -- --export <path>` / `-- --import <path>` (versioned JSON with the instrument choice; import validates, prints the changes, writes `choice.json`; DECISIONS #11) |
 | Build app | `./scripts/build-app.sh` (`build/release/XL Control Hub.app`, LSUIElement, signed "Avocado Local Signing" or ad hoc) |
 | Install app | `./scripts/install-app.sh` (replaces `/Applications/XL Control Hub.app` in place, quits the old one with SIGTERM, opens the new one) |
 | One test file | `cargo test -q -p xl-control-hub --test hub` |

@@ -18,6 +18,14 @@ pub enum Request {
     RestoreDefaultsRequest,
     /// Step 2: the user confirmed. Applied only through [`RestoreGate`] after step 1.
     RestoreDefaults,
+    /// Open the save panel and export the settings.
+    ExportSettings,
+    /// Open the open panel and validate a settings file (nothing is applied yet).
+    ImportSettings,
+    /// The user confirmed the listed import changes. Applied only if an import is pending.
+    ImportApply,
+    /// The user dismissed the pending import.
+    ImportCancel,
     /// Hide the window.
     Hide,
     /// Quit the app (hands the controller back).
@@ -25,8 +33,9 @@ pub enum Request {
 }
 
 /// Parses one IPC message body: `{"type":"pick","choice":"<--pick arg>"}`,
-/// `{"type":"restoreDefaultsRequest"}`, `{"type":"restoreDefaults","confirm":true}`, `{"type":"hide"}`
-/// or `{"type":"quit"}`.
+/// `{"type":"restoreDefaultsRequest"}`, `{"type":"restoreDefaults","confirm":true}`,
+/// `{"type":"exportSettings"}`, `{"type":"importSettings"}`, `{"type":"importApply","confirm":true}`,
+/// `{"type":"importCancel"}`, `{"type":"hide"}` or `{"type":"quit"}`.
 pub fn parse(body: &str) -> Result<Request, String> {
     if body.len() > MAX_MESSAGE {
         return Err(format!("message too long ({} bytes)", body.len()));
@@ -43,6 +52,13 @@ pub fn parse(body: &str) -> Result<Request, String> {
             Some(true) => Ok(Request::RestoreDefaults),
             _ => Err("restoreDefaults without \"confirm\":true".into()),
         },
+        "exportSettings" => Ok(Request::ExportSettings),
+        "importSettings" => Ok(Request::ImportSettings),
+        "importApply" => match value.get("confirm").and_then(Value::as_bool) {
+            Some(true) => Ok(Request::ImportApply),
+            _ => Err("importApply without \"confirm\":true".into()),
+        },
+        "importCancel" => Ok(Request::ImportCancel),
         "hide" => Ok(Request::Hide),
         "quit" => Ok(Request::Quit),
         other => Err(format!("unknown message type {other:?}")),

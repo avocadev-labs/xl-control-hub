@@ -4,6 +4,7 @@
 //! [`LinkBridge`]; the mapping math is in [`mapping`].
 
 pub mod mapping;
+pub mod mod_hold;
 pub mod mutes;
 pub mod offsets;
 pub mod pending;
@@ -146,6 +147,8 @@ pub struct Prk4Profile {
     banner_until: Option<Instant>,
     /// SEQ page: steps of the selected voice.
     seq: SeqPage,
+    /// Solo/Arm held (MOD gesture, H13): the voice/destination warned about, and what the OLED shows.
+    mod_hold: Option<(Option<(usize, usize)>, Screen)>,
 }
 
 impl Prk4Profile {
@@ -169,6 +172,7 @@ impl Prk4Profile {
             trig_until: [None; VOICES],
             banner_until: None,
             seq: SeqPage::default(),
+            mod_hold: None,
         }
     }
 
@@ -416,6 +420,63 @@ impl Prk4Profile {
         }
     }
 
+    /// MOD hold: a touch (`dir` = `None`) or turn of voice encoder `control`. Returns whether the
+    /// event was the gesture's (any encoder input is, so nothing is edited by accident).
+    fn on_mod_input(&mut self, control: ControlId, dir: Option<i32>) -> bool {
+        let Some((confirm, _)) = self.mod_hold else {
+            return false;
+        };
+        if !matches!(control, ControlId::Encoder { .. }) {
+            return false;
+        }
+        let dest = match target(self.page, control, false) {
+            Some(Target::Knob(id)) => mod_hold::dest_of(&id),
+            _ => None,
+        };
+        let (Some((voice, dest)), true, Some(now)) = (dest, self.routes.known(), self.now) else {
+            return true;
+        };
+        let route = self.routes.shown()[voice];
+        let step = match dir {
+            None => mod_hold::touch(route, dest, self.shift),
+            Some(dir) => mod_hold::turn(route, dest, dir, confirm == Some((voice, dest))),
+        };
+        let (confirm, screen) = match step {
+            mod_hold::Step::Set(new) => {
+                let mut want = self.routes.shown();
+                want[voice] = new;
+                let mut bridge = self.bridge.borrow_mut();
+                for k in self.routes.go(want, now) {
+                    bridge.requests.push(want[k].request(k));
+                }
+                (None, mod_hold::route_screen(voice, new))
+            }
+            mod_hold::Step::Show => (None, mod_hold::route_screen(voice, route)),
+            mod_hold::Step::Warn => (Some((voice, dest)), mod_hold::warn_screen(voice, route, dest)),
+            mod_hold::Step::NotOn => (None, mod_hold::not_on_screen(voice, route, dest)),
+        };
+        self.mod_hold = Some((confirm, screen));
+        true
+    }
+
+    /// MOD hold LEDs: encoders on a voice's LFO destination in full colour, other destinations dim,
+    /// the rest dark.
+    fn mod_led(&self, control: ControlId) -> Option<Option<Rgb>> {
+        self.mod_hold.as_ref()?;
+        let ControlId::Encoder { .. } = control else {
+            return None;
+        };
+        let Some(Target::Knob(id)) = target(self.page, control, false) else {
+            return Some(None);
+        };
+        let Some((voice, dest)) = mod_hold::dest_of(&id) else {
+            return Some(None);
+        };
+        let colour = VOICE_COLOURS[voice];
+        let on = self.routes.known() && self.routes.shown()[voice].dest == Some(dest);
+        Some(Some(if on { colour } else { colour.scaled(MUTED_DIM) }))
+    }
+
     /// DEST/DEPTH LEDs: dark until PRK-4 reported routes, dim while DEST is off.
     fn route_led(&self, control: ControlId) -> Option<Option<Rgb>> {
         let (voice, _) = route_control(self.page, control)?;
@@ -581,6 +642,27 @@ impl Prk4Profile {
         self.show(event.id(), &id);
     }
 
+    /// Solo/Arm down/up and encoder input while it is held; `true` if the event was consumed.
+    /// SHIFT + Solo/Arm is ASSIGN (H15), so it does not start MOD.
+    fn on_mod_event(&mut self, event: &InputEvent) -> bool {
+        match *event {
+            InputEvent::Pressed(ControlId::Nav(Nav::FunctionA)) => {
+                if !self.shift {
+                    self.mod_hold = Some((None, mod_hold::hold_screen()));
+                }
+                true
+            }
+            InputEvent::Released(ControlId::Nav(Nav::FunctionA)) => {
+                self.mod_hold = None;
+                true
+            }
+            InputEvent::Touched { id, on: true } => self.on_mod_input(id, None),
+            InputEvent::Touched { id, on: false } => self.mod_hold.is_some() && matches!(id, ControlId::Encoder { .. }),
+            InputEvent::Relative { id, delta } => self.on_mod_input(id, Some(i32::from(delta.signum()))),
+            _ => false,
+        }
+    }
+
     fn on_press(&mut self, control: ControlId) {
         if let Some((voice, button)) = voice_button(self.page, control, self.shift) {
             self.on_voice_button(voice, button);
@@ -611,6 +693,9 @@ impl Prk4Profile {
     }
 
     fn led(&self, control: ControlId) -> Option<Rgb> {
+        if let Some(led) = self.mod_led(control) {
+            return led;
+        }
         if self.page == SEQ {
             return self.seq_led(control)?;
         }
@@ -686,7 +771,9 @@ impl Prk4Profile {
 
     /// What the OLED shows on `page` now (H12): message, control, page pop-up, or home.
     pub fn screen(&self, page: usize) -> Screen {
-        if let Some((text, _)) = &self.message {
+        if let Some((_, screen)) = &self.mod_hold {
+            screen.clone()
+        } else if let Some((text, _)) = &self.message {
             Screen::Message(text.clone())
         } else if let Some((control, id, _)) = &self.overlay {
             self.control_screen(*control, id)
@@ -737,6 +824,7 @@ impl Profile for Prk4Profile {
         self.touched_at = None;
         // RECORD is a SEQ page mode: any page change (or profile switch) turns it off.
         self.seq.disarm();
+        self.mod_hold = None;
         self.banner_until = self.now.map(|now| now + PAGE_BANNER_HOLD);
     }
 
@@ -776,6 +864,9 @@ impl Profile for Prk4Profile {
 
     fn handle(&mut self, page: usize, event: &InputEvent) -> Vec<Action> {
         self.page = page;
+        if self.on_mod_event(event) {
+            return Vec::new();
+        }
         if page == SEQ && self.seq_handle(event) {
             return Vec::new();
         }

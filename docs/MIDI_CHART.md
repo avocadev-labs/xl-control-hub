@@ -115,6 +115,21 @@ DEST/DEPTH stay dark and do nothing until PRK-4 sent `routes` (an older PRK-4 ne
 forgotten on a new connection, and revert to PRK-4's last report on `busy`/error or no echo
 within 1 s (the same pending logic as mutes, `prk4/pending.rs`).
 
+### MOD hold gesture (Solo/Arm, any page, H13)
+
+| While Solo/Arm is held | Behaviour |
+|---|---|
+| Encoder LEDs | an encoder on a voice's LFO destination full colour, other destination params dim, the rest dark |
+| Touch a voice encoder | its param becomes the voice's LFO destination (link `route`). If the voice has another one: OLED `V2 TOM LFO > CUT` / `REPLACE DECAY?` / `TURN=YES`, nothing sent |
+| Turn it | on the destination: depth ±1 step (0.1..0.8, OLED `DEPTH 10%..80%`); after the warning: replaces the destination, keeps the depth |
+| SHIFT + touch | removes the voice's destination if it is this param (`dest` null), else `LFO NOT ON …` |
+| OLED | `V2 TOM` / `LFO > DECAY` / `DEPTH 60%` |
+| Release Solo/Arm | normal editing again |
+
+Only encoders whose param is one of PRK-4's eight route destinations (tune, decay, p1, p2, cut,
+drive, send, level) take part; other encoders do nothing while held (no accidental edits). SHIFT +
+Solo/Arm is ASSIGN (H15) and does not start MOD. Nothing happens until PRK-4 sent `routes`.
+
 ## PRK-4 · SEQ
 
 Page 4 (Page ▸ from MOD; menu colour #5fd38a). Approved mock-up (2026-12-16):

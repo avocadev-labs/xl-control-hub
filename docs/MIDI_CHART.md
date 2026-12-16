@@ -133,3 +133,26 @@ recording: if the selected voice's playing step has a trig, the turn locks that 
 view; RECORD again returns to the step view. The playhead reaches the Hub at most ~30 times a
 second, so a hit just after a step boundary can land on the previous step (same as PRK-4's own
 REC in its window).
+
+## PRK-4 · PERFORM
+
+Page 5 (Page ▸ from SEQ; menu colour #ff4f8b). Approved mock-up "Page 5 · PERFORMANCE". Encoders and
+faders move temporary offsets that PRK-4 adds on top of the saved sound (after p-locks and the LFO,
+clamped 0..1; PRK-4 DECISIONS §44). Offsets are not host params, never written into the preset, and
+cleared when PRK-4 loads a state. Same voice columns and colours as SOUND (cols 1-2 V1 … 7-8 V4).
+
+| Control | Link | Behaviour |
+|---|---|---|
+| Encoder rows 1-3, A | `offset` `cut` / `drive` / `p1` | relative, 1/128 per detent, offset -1..+1. OLED `V2 VCF CUT +0.15`. LED brighter the larger the offset |
+| Encoder rows 1-3, B | `offset` `p2` / `send` / `level` | as column A |
+| Fader A / B | `offset` `tune` / `decay` | absolute, centre = no offset, soft takeover from the current offset |
+| Button row 1, A | `trig` | TRIG; SHIFT: SOLO |
+| Button row 1, B | `mute` | MUTE (SHIFT: MUTE) |
+| Button row 2, A | — | HOLD fx: dark, PRK-4 has no FX hold/freeze (BBD: time, feedback, rate, depth, long, dark) |
+| Button row 2, B | `offset_reset` voice | RESET that voice's offsets; lit while it has any |
+| SHIFT + row 2, A | `filter_n` | VCF ▸ (host param, wraps) |
+| SHIFT + row 2, B | `offset_reset` null | RESET all voices; lit while any voice has an offset |
+
+Offset controls stay dark until PRK-4 sent `offsets` (an older PRK-4 never does), are forgotten on a
+new connection, and revert on `busy`/error or no echo within 1 s (`prk4/pending.rs`). Values travel
+on a 1/256 grid so PRK-4's f32 echo compares exactly.

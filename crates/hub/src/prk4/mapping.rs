@@ -18,8 +18,10 @@ pub const MIXER: usize = 1;
 pub const MOD: usize = 2;
 /// Page index of SEQ (steps of one voice, `seq_page`).
 pub const SEQ: usize = 3;
+/// Page index of PERFORM (temporary offsets, `perform`).
+pub const PERFORM: usize = 4;
 /// Page names, by index.
-pub const PAGES: [&str; 4] = ["SOUND", "MIXER", "MOD", "SEQ"];
+pub const PAGES: [&str; 5] = ["SOUND", "MIXER", "MOD", "SEQ", "PERFORM"];
 
 /// Colour of the global LFO controls (MOD menu colour).
 pub const LFO_COLOUR: Rgb = Rgb(0xb0, 0x7c, 0xff);
@@ -102,7 +104,7 @@ pub enum VoiceButton {
 /// Voice (0-based) and job of a voice button on `page`, `None` for any other control.
 /// SOUND: row 2 B = MUTE, SHIFT row 2 A/B = TRIG/SOLO. MIXER: row 1 A/B = MUTE/SOLO (SHIFT:
 /// MUTE all / SOLO clear), row 2 A = TRIG with or without SHIFT. MOD: row 1 B = MUTE (SHIFT SOLO),
-/// row 2 columns 5-8 = TRIG V1..V4.
+/// row 2 columns 5-8 = TRIG V1..V4. PERFORM: row 1 A/B = TRIG/MUTE (SHIFT: SOLO/MUTE).
 pub fn voice_button(page: usize, id: ControlId, shift: bool) -> Option<(usize, VoiceButton)> {
     let ControlId::Button { row, col } = id else {
         return None;
@@ -113,9 +115,9 @@ pub fn voice_button(page: usize, id: ControlId, shift: bool) -> Option<(usize, V
     }
     let (voice, side) = voice_side(col)?;
     let button = match (page, row, side, shift) {
-        (SOUND, 1, 1, false) | (MIXER, 0, 0, false) | (MOD, 0, 1, false) => VoiceButton::Mute,
-        (SOUND, 1, 0, true) | (MIXER, 1, 0, _) => VoiceButton::Trig,
-        (SOUND, 1, 1, true) | (MIXER, 0, 1, false) | (MOD, 0, 1, true) => VoiceButton::Solo,
+        (SOUND, 1, 1, false) | (MIXER, 0, 0, false) | (MOD, 0, 1, false) | (PERFORM, 0, 1, _) => VoiceButton::Mute,
+        (SOUND, 1, 0, true) | (MIXER, 1, 0, _) | (PERFORM, 0, 0, false) => VoiceButton::Trig,
+        (SOUND, 1, 1, true) | (MIXER, 0, 1, false) | (MOD, 0, 1, true) | (PERFORM, 0, 0, true) => VoiceButton::Solo,
         (MIXER, 0, 0, true) => VoiceButton::MuteAll,
         (MIXER, 0, 1, true) => VoiceButton::SoloClear,
         _ => return None,
@@ -155,6 +157,12 @@ pub fn target(page: usize, id: ControlId, shift: bool) -> Option<Target> {
         // SEQ: faders 1-4 = voice levels; encoders and buttons are `seq_page`'s.
         let ControlId::Fader(col) = id else { return None };
         return (usize::from(col) < VOICES).then(|| Target::Knob(param_id("level", usize::from(col))));
+    }
+    if page == PERFORM {
+        // PERFORM: only SHIFT + row 2 A (VCF ▸) is a parameter; offsets are `perform`'s.
+        let ControlId::Button { row: 1, col } = id else { return None };
+        let (voice, side) = voice_side(col)?;
+        return (side == 0 && shift).then(|| Target::Step(param_id("filter", voice), 1));
     }
     let encoders = ENCODERS.get(page)?;
     match id {

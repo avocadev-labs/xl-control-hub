@@ -1,11 +1,13 @@
-//! `Prk4Profile`: the PRK-4 SOUND, MIXER and MOD pages (docs/MIDI_CHART.md). All four voices at once, two columns
+//! `Prk4Profile`: the PRK-4 SOUND, MIXER, MOD, SEQ and PERFORM pages (docs/MIDI_CHART.md). All four voices at once, two columns
 //! each. Values live in PRK-4 and come back over the link, so mouse, automation and preset changes
 //! update LEDs, OLED and fader takeover targets. The runner moves link traffic through a
 //! [`LinkBridge`]; the mapping math is in [`mapping`].
 
 pub mod mapping;
 pub mod mutes;
+pub mod offsets;
 pub mod pending;
+pub mod perform;
 pub mod routes;
 pub mod seq;
 pub mod seq_page;
@@ -22,11 +24,13 @@ use serde_json::{Value, json};
 use crate::config::{OLED_OVERLAY_HOLD, PAGE_BANNER_HOLD, PRK4_PENDING_SET, TRIG_FLASH};
 use crate::profile::{Action, Profile};
 use mapping::{
-    LFO_COLOUR, PAGES, RouteControl, SEQ, Takeover, Target, VOICE_COLOURS, VOICES, VoiceButton, is_global, label,
-    relative, route_control, step, target, voice_button, voice_of,
+    LFO_COLOUR, PAGES, PERFORM, RouteControl, SEQ, Takeover, Target, VOICE_COLOURS, VOICES, VoiceButton, is_global,
+    label, relative, route_control, step, target, voice_button, voice_of,
 };
 use mutes::{Flags, MuteState};
+use offsets::OffsetState;
 use pending::Reported;
+use perform::{Offsets, PerformControl};
 use routes::Route;
 use seq_page::SeqPage;
 
@@ -127,6 +131,8 @@ pub struct Prk4Profile {
     mutes: MuteState,
     /// LFO route per voice (MOD page); unknown until PRK-4 sends `routes`.
     routes: Reported<Route>,
+    /// PERFORM offsets per voice; unknown until PRK-4 sends `offsets`.
+    offsets: OffsetState,
     trig_until: [Option<Instant>; VOICES],
     banner_until: Option<Instant>,
     /// SEQ page: steps of the selected voice.
@@ -148,6 +154,7 @@ impl Prk4Profile {
             message: None,
             mutes: MuteState::default(),
             routes: Reported::default(),
+            offsets: OffsetState::default(),
             trig_until: [None; VOICES],
             banner_until: None,
             seq: SeqPage::default(),
@@ -178,10 +185,23 @@ impl Prk4Profile {
                     self.routes.report(routes);
                 }
             }
+            Some("offsets") => {
+                if let Some(values) = perform::parse(&frame["values"])
+                    && self.offsets.report(values)
+                {
+                    self.offsets_moved();
+                }
+            }
             Some("pattern") => self.seq.report_row(frame),
             Some("playhead") => self.seq.report_playhead(frame),
             Some("error") => {
                 let request = &frame["request"];
+                if request["type"] == "offset_reset" && request["voice"].is_null() {
+                    if (0..VOICES).fold(false, |any, v| self.offsets.refused(v) | any) {
+                        self.offsets_moved();
+                    }
+                    return;
+                }
                 let voice = request["voice"].as_u64().and_then(|v| usize::try_from(v).ok());
                 let Some(v) = voice.and_then(|v| v.checked_sub(1)) else {
                     return;
@@ -192,6 +212,7 @@ impl Prk4Profile {
                         self.routes.refused(v);
                     }
                     Some("step" | "track") => self.seq.refused(v),
+                    Some("offset" | "offset_reset") if self.offsets.refused(v) => self.offsets_moved(),
                     _ => {}
                 }
             }
@@ -382,7 +403,102 @@ impl Prk4Profile {
         })
     }
 
+    /// Offsets changed other than by our faders (outside change, refusal, expiry): PERFORM faders
+    /// away from the new value must catch it again.
+    fn offsets_moved(&mut self) {
+        let shown = self.offsets.shown();
+        for (col, takeover) in self.faders.iter_mut().enumerate() {
+            let fader = u8::try_from(col).ok().map(ControlId::Fader);
+            if let Some((voice, PerformControl::Offset(param))) = fader.and_then(|f| perform::control(f, false)) {
+                takeover.param_moved(perform::to_fader(shown[voice][param]));
+            }
+        }
+    }
+
+    /// PERFORM encoder or fader: moves that voice's offset (faders with soft takeover from the
+    /// current offset). Ignored until PRK-4 reported offsets (an older PRK-4 never does).
+    fn on_offset_input(&mut self, event: &InputEvent) {
+        let (true, Some(now)) = (self.offsets.known(), self.now) else {
+            return;
+        };
+        let Some((voice, PerformControl::Offset(param))) = perform::control(event.id(), false) else {
+            return;
+        };
+        let mut want = self.offsets.shown();
+        let current = want[voice][param];
+        want[voice][param] = match *event {
+            InputEvent::Relative { delta, .. } => perform::relative(current, delta),
+            InputEvent::Absolute { id: ControlId::Fader(col), value, .. } => {
+                let pos = f64::from(value);
+                let caught =
+                    self.faders.get_mut(usize::from(col)).is_some_and(|t| t.feed(pos, perform::to_fader(current)));
+                if !caught {
+                    return;
+                }
+                perform::from_fader(pos)
+            }
+            _ => return,
+        };
+        self.say_offset(voice, param, want[voice][param]);
+        if self.offsets.go(want, now) {
+            self.bridge.borrow_mut().requests.push(perform::request(voice, param, want[voice][param]));
+        }
+    }
+
+    fn say_offset(&mut self, voice: usize, param: usize, units: i16) {
+        let name = label(routes::DESTS[param]);
+        self.say(format!("V{} {name} {}", voice + 1, perform::text(units)));
+    }
+
+    /// PERFORM RESET (one voice) or SHIFT RESET (all voices); HOLD fx does nothing (no PRK-4 control).
+    fn on_offset_reset(&mut self, voice: usize, control: PerformControl) {
+        let (true, Some(now)) = (self.offsets.known(), self.now) else {
+            return;
+        };
+        let mut want = self.offsets.shown();
+        let (target, text) = match control {
+            PerformControl::Reset => (Some(voice), format!("V{} RESET", voice + 1)),
+            PerformControl::ResetAll => (None, "RESET ALL".to_owned()),
+            PerformControl::Offset(_) | PerformControl::HoldFx => return,
+        };
+        for (k, row) in want.iter_mut().enumerate() {
+            if target.is_none_or(|v| v == k) {
+                *row = Offsets::default();
+            }
+        }
+        self.say(text);
+        if self.offsets.go(want, now) {
+            self.bridge.borrow_mut().requests.push(perform::reset_request(target));
+        }
+    }
+
+    /// PERFORM LEDs: dark until PRK-4 reported offsets; encoders brighter the larger the offset,
+    /// RESET lit while that voice (SHIFT: any voice) has an offset, HOLD fx dark.
+    fn perform_led(&self, control: ControlId) -> Option<Option<Rgb>> {
+        let (voice, control) = perform::control(control, self.shift)?;
+        if !self.offsets.known() || control == PerformControl::HoldFx {
+            return Some(None);
+        }
+        let shown = self.offsets.shown();
+        let colour = VOICE_COLOURS[voice];
+        let active = |k: usize| shown[k].iter().any(|&u| u != 0);
+        Some(Some(match control {
+            PerformControl::Offset(param) => {
+                #[allow(clippy::cast_possible_truncation)]
+                let level = (0.2 + 0.8 * perform::value(shown[voice][param]).abs()) as f32;
+                colour.scaled(level)
+            }
+            PerformControl::Reset if active(voice) => colour,
+            PerformControl::ResetAll if (0..VOICES).any(active) => colour,
+            _ => colour.scaled(MUTED_DIM),
+        }))
+    }
+
     fn on_value_input(&mut self, event: &InputEvent) {
+        if self.page == PERFORM {
+            self.on_offset_input(event);
+            return;
+        }
         if let (Some((voice, control)), InputEvent::Relative { delta, .. }) =
             (route_control(self.page, event.id()), event)
         {
@@ -422,6 +538,12 @@ impl Prk4Profile {
             self.on_route(voice, control, if self.shift { -1 } else { 1 }, true);
             return;
         }
+        if self.page == PERFORM
+            && let Some((voice, control)) = perform::control(control, self.shift)
+        {
+            self.on_offset_reset(voice, control);
+            return;
+        }
         let Some(Target::Step(id, dir)) = target(self.page, control, self.shift) else {
             return;
         };
@@ -435,6 +557,11 @@ impl Prk4Profile {
     fn led(&self, control: ControlId) -> Option<Rgb> {
         if self.page == SEQ {
             return self.seq_led(control)?;
+        }
+        if self.page == PERFORM
+            && let Some(led) = self.perform_led(control)
+        {
+            return led;
         }
         if let Some(led) = self.voice_button_led(control).or_else(|| self.route_led(control)) {
             return led;
@@ -532,6 +659,7 @@ impl Profile for Prk4Profile {
         if std::mem::take(&mut self.bridge.borrow_mut().reconnected) {
             self.mutes = MuteState::default();
             self.routes = Reported::default();
+            self.offsets = OffsetState::default();
             self.seq = SeqPage::default();
             self.trig_until = [None; VOICES];
         }
@@ -539,6 +667,9 @@ impl Profile for Prk4Profile {
         frames.iter().for_each(|f| self.apply_frame(f));
         self.mutes.expire(now);
         self.routes.expire(now);
+        if self.offsets.expire(now) {
+            self.offsets_moved();
+        }
         self.seq.expire(now);
         if self.overlay.as_ref().is_some_and(|(_, _, until)| now >= *until) {
             self.overlay = None;
@@ -557,6 +688,13 @@ impl Profile for Prk4Profile {
             InputEvent::Pressed(ControlId::Nav(Nav::Shift)) => self.shift = true,
             InputEvent::Released(ControlId::Nav(Nav::Shift)) => self.shift = false,
             InputEvent::Pressed(control) => self.on_press(control),
+            InputEvent::Touched { id, on: true } if page == PERFORM => {
+                if let (true, Some((voice, PerformControl::Offset(param)))) =
+                    (self.offsets.known(), perform::control(id, false))
+                {
+                    self.say_offset(voice, param, self.offsets.shown()[voice][param]);
+                }
+            }
             InputEvent::Touched { id, on: true } => {
                 if let Some(t) = target(page, id, false) {
                     self.show(id, t.param());

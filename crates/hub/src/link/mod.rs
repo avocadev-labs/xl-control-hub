@@ -1,6 +1,6 @@
 //! PRK-4 link (docs/LINK_PROTOCOL.md; design, limits and security: PRK-4 `docs/DECISIONS.md` §33):
 //! finds PRK-4 plugin instances by their Unix sockets, keeps the picked one connected and
-//! reconnects when it comes back, on its own thread (`LinkService`). Controller mapping is H3+.
+//! reconnects when it comes back, on its own thread (`LinkService`). Events (`changed`/`preset`) are subscribed on every connect.
 
 mod client;
 mod manager;
@@ -9,7 +9,7 @@ mod stale;
 
 pub use client::{Instance, LinkClient, PROTOCOL_VERSION, read_frame, write_frame};
 pub use manager::LinkManager;
-pub use service::{LinkService, LinkUpdate};
+pub use service::{Command, LinkService, LinkUpdate, coalesce};
 pub use stale::{is_stale, pid_alive, socket_pid};
 
 use std::path::PathBuf;

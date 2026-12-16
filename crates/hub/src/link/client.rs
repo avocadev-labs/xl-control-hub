@@ -1,7 +1,11 @@
 //! One connection to a PRK-4 instance: length-prefixed JSON frames, `hello` on connect.
 
+use nix::errno::Errno;
+use nix::sys::socket::{MsgFlags, recv};
 use serde_json::Value;
+use std::collections::VecDeque;
 use std::io::{self, ErrorKind, Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
@@ -69,6 +73,12 @@ fn read_json(stream: &mut UnixStream) -> io::Result<Value> {
 pub struct LinkClient {
     stream: UnixStream,
     pub instance: Instance,
+    /// `changed`/`preset` events read while waiting for a reply.
+    events: VecDeque<Value>,
+}
+
+fn is_event(frame: &Value) -> bool {
+    matches!(frame["type"].as_str(), Some("changed" | "preset"))
 }
 
 impl LinkClient {
@@ -80,18 +90,41 @@ impl LinkClient {
         stream.set_write_timeout(Some(LINK_TIMEOUT))?;
         let hello = read_json(&mut stream)?;
         let instance = parse_hello(path, &hello).ok_or(ErrorKind::InvalidData)?;
-        Ok(Self { stream, instance })
+        Ok(Self { stream, instance, events: VecDeque::new() })
     }
 
     /// Sends a request and returns the next frame that is not a `changed`/`preset` event
-    /// (events that arrive in between are dropped until H3 handles them).
+    /// (events that arrive in between are kept for [`Self::events`]).
     pub fn request(&mut self, request: &Value) -> io::Result<Value> {
         write_frame(&mut self.stream, request.to_string().as_bytes())?;
         loop {
             let reply = read_json(&mut self.stream)?;
-            if !matches!(reply["type"].as_str(), Some("changed" | "preset")) {
+            if !is_event(&reply) {
                 return Ok(reply);
             }
+            self.events.push_back(reply);
+        }
+    }
+
+    /// Events received so far, without blocking when none are waiting. Once a frame has started
+    /// it is read whole (subject to the read timeout).
+    pub fn events(&mut self) -> io::Result<Vec<Value>> {
+        while self.frame_waiting()? {
+            let frame = read_json(&mut self.stream)?;
+            if is_event(&frame) {
+                self.events.push_back(frame);
+            }
+        }
+        Ok(self.events.drain(..).collect())
+    }
+
+    fn frame_waiting(&mut self) -> io::Result<bool> {
+        let flags = MsgFlags::MSG_PEEK | MsgFlags::MSG_DONTWAIT;
+        match recv(self.stream.as_raw_fd(), &mut [0u8; 1], flags) {
+            Ok(0) => Err(ErrorKind::UnexpectedEof.into()),
+            Ok(_) => Ok(true),
+            Err(Errno::EAGAIN) => Ok(false),
+            Err(e) => Err(e.into()),
         }
     }
 }

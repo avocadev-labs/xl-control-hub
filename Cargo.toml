@@ -16,8 +16,8 @@ avocado-hal = { git = "https://github.com/dorefraim-dev/AvocadoDrums.git", rev =
 midir = "0.11"
 ctrlc = { version = "3", features = ["termination"] }
 serde_json = "1"
-# kill(pid, 0) liveness check for stale link sockets; same nix ctrlc already pulls in (MIT).
-nix = { version = "0.32", default-features = false, features = ["signal"] }
+# kill(pid, 0) liveness check for stale link sockets, MSG_PEEK for link events; same nix ctrlc already pulls in (MIT).
+nix = { version = "0.32", default-features = false, features = ["signal", "socket"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -37,3 +37,20 @@ pub const PRK4_PENDING_SET: Duration = Duration::from_millis(200);
 /// How long a MUTE/SOLO or route request waits for PRK-4's `mutes`/`routes` echo before reverting. Longer than
 /// `PRK4_PENDING_SET`: a late but valid echo must not revert the LED and end solo.
 pub const PRK4_MUTE_PENDING: Duration = Duration::from_secs(1);
+
+/// AVOCADO DRUMS link address (its `LinkServer` listens on localhost, `avocado_link::DEFAULT_PORT`).
+pub const DRUMS_ADDRESS: &str = "127.0.0.1:47620";
+
+/// How often the hub retries the AVOCADO DRUMS link while it is down (e.g. AVOCADO DRUMS restarting).
+pub const DRUMS_RETRY: Duration = Duration::from_secs(1);
+
+/// Connect timeout for the AVOCADO DRUMS link (localhost: refused or accepted at once).
+pub const DRUMS_CONNECT_TIMEOUT: Duration = Duration::from_millis(200);
+
+/// Name of the advisory lock file the hub holds for its lifetime in its support folder. AVOCADO DRUMS
+/// leaves the controller alone while it is locked (docs/DECISIONS.md #7).
+pub const HUB_LOCK_FILE: &str = "hub.lock";
+
+/// How long the hub waits after taking the lock before opening the controller, so AVOCADO DRUMS
+/// (which re-checks the lock every 250 ms) has handed the device back first.
+pub const HUB_TAKEOVER_DELAY: Duration = Duration::from_millis(1000);

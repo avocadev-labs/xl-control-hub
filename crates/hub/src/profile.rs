@@ -19,9 +19,13 @@ pub trait Profile {
     fn pages(&self) -> &[&'static str];
     /// The page became visible (profile switch or Page ◂ ▸). Must not send any value.
     fn enter(&mut self, _page: usize) {}
+    /// True if Page ◂ ▸ go to the profile like any other button (an instrument with its own pages).
+    fn owns_page_buttons(&self) -> bool {
+        false
+    }
     /// Called once per control-loop step before LEDs and OLED are rendered.
     fn tick(&mut self, _now: Instant) {}
-    /// Handles one control event on `page` (never Page ◂ ▸, which the page engine owns).
+    /// Handles one control event on `page` (Page ◂ ▸ only if [`Self::owns_page_buttons`]).
     fn handle(&mut self, page: usize, event: &InputEvent) -> Vec<Action>;
     /// Wanted LED colours on `page`; controls not listed are off.
     fn leds(&self, page: usize) -> Vec<(ControlId, Rgb)>;

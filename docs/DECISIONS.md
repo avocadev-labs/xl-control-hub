@@ -20,3 +20,16 @@
    connections, and keeps the picked instance by key (reconnects if it comes back). The headless
    runner picks the first instance when none is picked; the real picker is H10. PRK-4 can only
    apply `set` while its panel is open (nih-plug GuiContext): open product question for H3.
+7. **AVOCADO DRUMS = pass-through over its own link (2026-12-16, H9).** The Hub connects to AVOCADO
+   DRUMS' editor link (TCP `127.0.0.1:47620`, wire format from the pinned `avocado-link` crate,
+   protocol v3) and adds no pages: every control (Nav, Shift, Page ◂ ▸ included) goes out as an
+   `Input` event, the `Frame` bitmap is shown unchanged through the ack-paced OLED renderer and
+   `Leds` through the changed-LED diff. Retries every second, so an AVOCADO DRUMS restart reconnects.
+   Profile choice in the headless runner: PRK-4 if an instance is linked, else AVOCADO DRUMS if its
+   link is up, else Echo; the instrument picker (H10) makes this a user choice.
+   **Hub-running signal:** the Hub holds an exclusive `flock` on
+   `~/Library/Application Support/XLControlHub/hub.lock` for its lifetime (the kernel drops it when
+   the process dies, so no stale state) and waits `HUB_TAKEOVER_DELAY` (1 s) before opening the
+   device. AVOCADO DRUMS probes the lock (shared, non-blocking) every 250 ms: locked → it hands the
+   device back exactly as on exit and keeps playing without it; unlocked → it opens the device again.
+   A second Hub exits. Keeps decision #2 (one owner) without a socket handshake.

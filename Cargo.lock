@@ -71,6 +71,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "avocado-link"
+version = "0.1.0"
+source = "git+https://github.com/dorefraim-dev/AvocadoDrums.git?rev=dbb2da3186843fcfb011c74ebe22414409c74cdb#dbb2da3186843fcfb011c74ebe22414409c74cdb"
+dependencies = [
+ "avocado-hal",
+]
+
+[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -914,6 +922,7 @@ dependencies = [
  "avocado-display",
  "avocado-hal",
  "avocado-lcxl3",
+ "avocado-link",
  "ctrlc",
  "midir",
  "nix",

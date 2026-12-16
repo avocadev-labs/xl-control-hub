@@ -3,10 +3,12 @@
 //! this crate adds the transport, profiles, page engine and diff-only renderers.
 
 pub mod config;
+pub mod drums;
 pub mod echo;
 pub mod hub;
 pub mod leds;
 pub mod link;
+pub mod lock;
 pub mod manager;
 pub mod midi;
 pub mod oled;

@@ -47,8 +47,12 @@ impl ProfileManager {
         ok
     }
 
-    /// Routes one event: Page ◂ ▸ to the page engine, everything else to the active profile.
+    /// Routes one event: Page ◂ ▸ to the page engine (unless the profile owns them), everything else to the active profile.
     pub fn handle(&mut self, event: &InputEvent) -> Vec<Action> {
+        if self.profiles[self.active].owns_page_buttons() {
+            let page = self.page();
+            return self.profiles[self.active].handle(page, event);
+        }
         match event {
             InputEvent::Pressed(ControlId::Nav(Nav::PageUp)) => self.step_page(-1),
             InputEvent::Pressed(ControlId::Nav(Nav::PageDown)) => self.step_page(1),

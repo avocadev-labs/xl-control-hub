@@ -138,7 +138,7 @@ REC in its window).
 
 Page 5 (Page ▸ from SEQ; menu colour #ff4f8b). Approved mock-up "Page 5 · PERFORMANCE". Encoders and
 faders move temporary offsets that PRK-4 adds on top of the saved sound (after p-locks and the LFO,
-clamped 0..1; PRK-4 DECISIONS §43). Offsets are not host params, never written into the preset, and
+clamped 0..1; PRK-4 DECISIONS §44). Offsets are not host params, never written into the preset, and
 cleared when PRK-4 loads a state. Same voice columns and colours as SOUND (cols 1-2 V1 … 7-8 V4).
 
 | Control | Link | Behaviour |

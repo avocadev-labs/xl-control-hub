@@ -27,7 +27,8 @@ Run mode: auto
       pattern mute via optional link v1 `mute` request + `mutes` event, and a `trig` request (PRK-4
       DECISIONS §38; docs/MIDI_CHART.md, docs/LINK_PROTOCOL.md).
 - [x] H4. MIXER page + Hub-side SOLO (mutes others, restores). No pan (PRK-4 is mono).
-- [ ] H5. MOD page: LFO on/rate/level/wave/sync; destination only once confirmed in `prk4-engine`.
+- [x] H5. MOD page (approved mock-up 2026-12-16): per-voice LFO DEST/DEPTH over link `route`/`routes`
+      (PRK-4 DECISIONS §40), P1/P2/cut/decay, global LFO rate/level faders, ON/SYNC/WAVE, MUTE/SOLO, TRIG.
 - [ ] H6. SEQ page: 16 steps of selected voice, playhead, step hold + encoder = step lock
       (probability, ratchet, micro, accent, tune, decay), length, pattern page. Needs PRK-4 seq over the link.
 - [ ] H7. PERFORM page: temporary offsets layer + RESET (never written to the preset).

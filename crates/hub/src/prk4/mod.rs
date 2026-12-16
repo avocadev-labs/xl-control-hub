@@ -14,17 +14,21 @@ use avocado_display::canvas::{Canvas, Ink};
 use avocado_hal::{Bitmap, ControlId, InputEvent, Nav, Rgb};
 use serde_json::Value;
 
-use crate::config::{OLED_OVERLAY_HOLD, PAGE_BANNER_HOLD};
+use crate::config::{OLED_OVERLAY_HOLD, PAGE_BANNER_HOLD, PRK4_PENDING_SET};
 use crate::profile::{Action, Profile};
 use mapping::{Takeover, Target, VOICE_COLOURS, VOICES, label, relative, step, target, voice_of};
 
 const PAGES: [&str; 1] = ["SOUND"];
+
+/// Link values this close to a pending set count as its echo (one encoder step is 1/128).
+const ECHO_EPSILON: f64 = 1e-4;
 
 /// Link traffic between the runner (which owns the `LinkService`) and the profile.
 #[derive(Debug, Default)]
 pub struct LinkBridge {
     incoming: Vec<Value>,
     sets: Vec<(String, f64)>,
+    gets: Vec<String>,
     relist: bool,
 }
 
@@ -40,6 +44,11 @@ impl LinkBridge {
     /// Sets to send, one per parameter (latest value wins).
     pub fn take_sets(&mut self) -> Vec<(String, f64)> {
         std::mem::take(&mut self.sets)
+    }
+
+    /// Params whose display text should be read again (`get`) after PRK-4 applied our set.
+    pub fn take_gets(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.gets)
     }
 
     /// True once after a `preset` event: the runner should send `list` again.
@@ -79,6 +88,8 @@ impl Param {
 pub struct Prk4Profile {
     bridge: SharedBridge,
     params: HashMap<String, Param>,
+    /// Our own sets PRK-4 has not confirmed yet: value and when it was set.
+    pending: HashMap<String, (f64, Instant)>,
     faders: [Takeover; VOICES * 2],
     shift: bool,
     now: Option<Instant>,
@@ -92,6 +103,7 @@ impl Prk4Profile {
         Self {
             bridge,
             params: HashMap::new(),
+            pending: HashMap::new(),
             faders: [Takeover::default(); VOICES * 2],
             shift: false,
             now: None,
@@ -117,17 +129,49 @@ impl Prk4Profile {
         }
     }
 
-    /// Takes one parameter's `value` (and `text`, `steps` when present) from the link.
+    /// Takes one parameter's `value` (and `text`, `steps` when present) from the link. While one of
+    /// our sets is pending, differing values are stale (sent before PRK-4 applied it) and ignored; the
+    /// matching one confirms it. Only external values move the fader takeover.
     fn update(&mut self, frame: &Value) {
         let (Some(id), Some(value)) = (frame["id"].as_str(), frame["value"].as_f64()) else {
             return;
         };
+        let text = frame["text"].as_str().map(str::to_owned);
+        let echo = match self.pending_set(id) {
+            Some(pending) if (pending - value).abs() > ECHO_EPSILON => return,
+            Some(_) => {
+                self.pending.remove(id);
+                if text.is_none() {
+                    self.bridge.borrow_mut().gets.push(id.to_owned());
+                }
+                true
+            }
+            None => false,
+        };
         let param = self.params.entry(id.to_owned()).or_default();
         param.value = value;
-        param.text = frame["text"].as_str().map(str::to_owned);
+        if text.is_some() || !echo {
+            param.text = text;
+        }
         if let Some(steps) = frame["steps"].as_u64() {
             param.steps = usize::try_from(steps).ok();
         }
+        if !echo {
+            self.fader_param_moved(id, value);
+        }
+    }
+
+    /// The value of our unconfirmed set of `id`, dropping it once it is older than the pending window.
+    fn pending_set(&mut self, id: &str) -> Option<f64> {
+        let (value, at) = *self.pending.get(id)?;
+        if self.now.is_some_and(|now| now.duration_since(at) >= PRK4_PENDING_SET) {
+            self.pending.remove(id);
+            return None;
+        }
+        Some(value)
+    }
+
+    fn fader_param_moved(&mut self, id: &str, value: f64) {
         for (col, takeover) in self.faders.iter_mut().enumerate() {
             let fader = u8::try_from(col).ok().map(ControlId::Fader);
             if fader.and_then(|f| target(f, false)).is_some_and(|t| t.param() == id) {
@@ -136,11 +180,14 @@ impl Prk4Profile {
         }
     }
 
-    /// Changes `id` locally (so LEDs and further turns follow at once) and queues the set.
+    /// Changes `id` locally (so LEDs and further turns follow at once), marks it pending and queues
+    /// the set. The last text stays shown until PRK-4's confirmed text arrives.
     fn set(&mut self, id: &str, value: f64) {
         if let Some(param) = self.params.get_mut(id) {
             param.value = value;
-            param.text = None;
+        }
+        if let Some(now) = self.now {
+            self.pending.insert(id.to_owned(), (value, now));
         }
         self.bridge.borrow_mut().queue_set(id, value);
     }

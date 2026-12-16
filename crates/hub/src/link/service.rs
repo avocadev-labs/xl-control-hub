@@ -18,7 +18,8 @@ pub enum Command {
     Pick(String),
     /// Send a request; its reply comes back as `LinkUpdate::Reply`.
     Request(Value),
-    /// Set a parameter (normalized); the new value and text come back as a `value` reply.
+    /// Set a parameter (normalized). PRK-4 applies it later, so no `get` follows (it would return the
+    /// old value); the applied value comes back as a `changed` event.
     Set(String, f64),
 }
 
@@ -156,15 +157,12 @@ fn execute(link: &mut LinkManager, command: Command, outbox: &Sender<LinkUpdate>
             let _ = outbox.send(LinkUpdate::Reply(reply));
         }
         Command::Set(id, value) => {
-            let set = link.request(&json!({"type": "set", "id": id, "value": value}));
-            let update = match set {
-                Ok(reply) if reply["type"] == "ok" => {
-                    LinkUpdate::Reply(link.request(&json!({"type": "get", "id": id})).map_err(|e| e.to_string()))
-                }
-                Ok(reply) => LinkUpdate::Status(format!("link: set {id}: {}", reply["message"])),
-                Err(e) => LinkUpdate::Status(format!("link: set {id}: {e}")),
+            let failure = match link.request(&json!({"type": "set", "id": id, "value": value})) {
+                Ok(reply) if reply["type"] == "ok" => return,
+                Ok(reply) => reply["message"].to_string(),
+                Err(e) => e.to_string(),
             };
-            let _ = outbox.send(update);
+            let _ = outbox.send(LinkUpdate::Status(format!("link: set {id}: {failure}")));
         }
     }
 }

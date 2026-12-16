@@ -79,6 +79,9 @@ fn poll_link<P: PortProvider>(link: &LinkService, hub: &mut Hub<P>, bridge: &Sha
     for (id, value) in bridge.take_sets() {
         link.set(&id, value);
     }
+    for id in bridge.take_gets() {
+        link.request(serde_json::json!({"type": "get", "id": id}));
+    }
     if bridge.take_relist() {
         link.request(serde_json::json!({"type": "list"}));
     }

@@ -27,7 +27,8 @@ automation and preset loads update LEDs, the OLED and fader targets. Nothing is 
 | Button row 2, A | `filter_n` | button CC | VCF LP → BP → HP (cycles); SHIFT (TRIG): unassigned |
 | Button row 2, B | none | button CC | MUTE: unassigned; SHIFT (SOLO): unassigned |
 
-Stepped params (ALGO, MODE, VCF) step through PRK-4's `steps` (positions = steps + 1).
+Stepped params (ALGO, MODE, VCF) step through PRK-4's `steps` (positions = steps + 1) and wrap at
+the ends: forward from the last position goes to the first, SHIFT back from the first to the last.
 Touching or moving a control shows voice, parameter and PRK-4's `text` on the OLED for 1.5 s; the
 page name shows for 1 s on page entry. Knob traffic is coalesced: at most one pending `set` per
 param (latest value wins) on the link thread.

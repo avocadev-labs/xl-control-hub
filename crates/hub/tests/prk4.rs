@@ -145,3 +145,54 @@ fn preset_event_asks_for_a_relist() {
     profile.tick(now);
     assert!(bridge.borrow_mut().take_relist());
 }
+
+#[test]
+fn stale_value_after_own_set_does_not_snap_the_encoder_back() {
+    let (mut profile, bridge, now) = profile_with_params();
+    let turn = InputEvent::Relative { id: enc(0, 0), delta: 1 };
+    profile.handle(0, &turn);
+    bridge.borrow_mut().take_sets();
+    bridge.borrow_mut().push(json!({"type": "value", "id": "tune_1", "value": 0.5, "text": "0.50"}));
+    profile.tick(now);
+    profile.handle(0, &turn);
+    let sets = bridge.borrow_mut().take_sets();
+    assert!((sets[0].1 - (0.5 + 2.0 / 128.0)).abs() < 1e-9, "old + 2 steps, got {}", sets[0].1);
+}
+
+fn catch_level_at_half(profile: &mut Prk4Profile, bridge: &SharedBridge) {
+    let fader = |value: f32| InputEvent::Absolute { id: ControlId::Fader(1), value, raw: 0 };
+    profile.handle(0, &fader(0.85));
+    profile.handle(0, &fader(0.5));
+    assert_eq!(bridge.borrow_mut().take_sets().last().map(|s| s.1), Some(0.5));
+}
+
+#[test]
+fn stale_changed_keeps_the_fader_caught() {
+    let (mut profile, bridge, now) = profile_with_params();
+    catch_level_at_half(&mut profile, &bridge);
+    bridge.borrow_mut().push(json!({"type": "changed", "id": "level_1", "value": 0.3}));
+    profile.tick(now);
+    profile.handle(0, &InputEvent::Absolute { id: ControlId::Fader(1), value: 0.45, raw: 0 });
+    assert_eq!(bridge.borrow_mut().take_sets(), vec![("level_1".to_string(), f64::from(0.45f32))]);
+}
+
+#[test]
+fn matching_changed_confirms_and_asks_for_the_text() {
+    let (mut profile, bridge, now) = profile_with_params();
+    catch_level_at_half(&mut profile, &bridge);
+    bridge.borrow_mut().push(json!({"type": "changed", "id": "level_1", "value": 0.5}));
+    profile.tick(now);
+    assert_eq!(bridge.borrow_mut().take_gets(), vec!["level_1".to_string()]);
+    profile.handle(0, &InputEvent::Absolute { id: ControlId::Fader(1), value: 0.55, raw: 0 });
+    assert_eq!(bridge.borrow_mut().take_sets().len(), 1, "echo keeps it caught");
+}
+
+#[test]
+fn external_change_after_pending_timeout_releases_the_fader() {
+    let (mut profile, bridge, now) = profile_with_params();
+    catch_level_at_half(&mut profile, &bridge);
+    bridge.borrow_mut().push(json!({"type": "changed", "id": "level_1", "value": 0.2}));
+    profile.tick(now + std::time::Duration::from_millis(250));
+    profile.handle(0, &InputEvent::Absolute { id: ControlId::Fader(1), value: 0.55, raw: 0 });
+    assert!(bridge.borrow_mut().take_sets().is_empty(), "released: must catch 0.2 again");
+}

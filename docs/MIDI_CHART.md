@@ -40,6 +40,9 @@ saved with the pattern), not a host parameter; the Hub reaches it with the link 
 follows it through `mutes` events (panel, preset load, Hub). SOLO is Hub-side: soloing voice n
 mutes the other three and remembers their states; SOLO on the soloed voice restores them; SOLO on
 another voice moves the solo (the remembered states stay); any mute change while soloed (MUTE
-button, PRK-4 panel, preset load) ends solo without restoring. The OLED shows `V2 MUTE ON`,
+button, PRK-4 panel) ends solo without restoring, and so does every preset load, even one whose
+mutes happen to equal the solo pattern. A `mute` PRK-4 refuses (e.g. `busy`) or does not confirm
+within ~200 ms shows PRK-4's last reported state again (and ends solo). The OLED shows `V2 MUTE ON`,
 `V3 SOLO OFF` etc. for 1.5 s. The three buttons stay dark and do nothing until PRK-4 sent `mutes`
-(an older PRK-4 never does).
+(an older PRK-4 never does), and go dark again on every new connection (reconnect or another
+PRK-4 picked) until that PRK-4 sends `mutes`, so no state or solo carries over between instances.

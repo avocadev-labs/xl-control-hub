@@ -71,6 +71,7 @@ fn poll_link<P: PortProvider>(link: &LinkService, hub: &mut Hub<P>, bridge: &Sha
                     hub.switch_profile(want);
                 }
             }
+            LinkUpdate::Connected => bridge.borrow_mut().reconnected(),
             LinkUpdate::Reply(Ok(frame)) | LinkUpdate::Event(frame) => bridge.borrow_mut().push(frame),
             LinkUpdate::Reply(Err(e)) => println!("link: {e}"),
         }

@@ -1,9 +1,14 @@
 //! Pure MUTE / SOLO state for the SOUND page. Mute lives in PRK-4 (link `mute` request, `mutes`
 //! event); SOLO is Hub-side: soloing a voice mutes the other three and remembers their earlier
 //! states, un-solo restores them, one solo at a time (another SOLO moves it), and a mute change
-//! from anywhere else while soloed ends solo without restoring. No I/O, so it is unit tested.
+//! from anywhere else while soloed ends solo without restoring, and so does a preset load. A
+//! request PRK-4 refuses or never confirms (within `PRK4_PENDING_SET`) reverts to the last
+//! reported state. No I/O, so it is unit tested.
+
+use std::time::Instant;
 
 use super::mapping::VOICES;
+use crate::config::PRK4_PENDING_SET;
 
 /// Mute flags per voice.
 pub type Flags = [bool; VOICES];
@@ -24,7 +29,8 @@ pub struct MuteState {
     target: Flags,
     /// Flags before our unconfirmed requests (valid while `pending` is set for that voice).
     before: Flags,
-    pending: Flags,
+    /// When each voice's unconfirmed request was sent.
+    pending: [Option<Instant>; VOICES],
     /// PRK-4 sent `mutes` at least once (an older PRK-4 never does: buttons stay dark).
     known: bool,
     solo: Option<Solo>,
@@ -50,32 +56,57 @@ impl MuteState {
     /// or, while pending, still at its earlier value) keep the shown state; anything else is a
     /// change from elsewhere: it is taken as is and ends solo without restoring.
     pub fn report(&mut self, on: Flags) {
-        let ours = (0..VOICES).all(|k| on[k] == self.target[k] || (self.pending[k] && on[k] == self.before[k]));
+        let ours =
+            (0..VOICES).all(|k| on[k] == self.target[k] || (self.pending[k].is_some() && on[k] == self.before[k]));
         if self.known && ours {
             if on == self.target {
-                self.pending = Flags::default();
+                self.pending = [None; VOICES];
             }
             return;
         }
         self.known = true;
         self.solo = None;
         self.target = on;
-        self.pending = Flags::default();
+        self.pending = [None; VOICES];
     }
 
-    /// MUTE pressed on voice `v`: toggles it. Like any mute change it ends solo (no restore).
-    pub fn toggle_mute(&mut self, v: usize) -> Vec<MuteRequest> {
+    /// PRK-4 refused our `mute` for voice `v` (e.g. `busy`): show its last reported state again.
+    /// Solo no longer matches what PRK-4 has, so it ends without restoring.
+    pub fn refused(&mut self, v: usize) {
+        if v < VOICES && self.pending[v].is_some() {
+            self.target[v] = self.before[v];
+            self.pending[v] = None;
+            self.solo = None;
+        }
+    }
+
+    /// Reverts requests PRK-4 has not confirmed within `PRK4_PENDING_SET` of `now`.
+    pub fn expire(&mut self, now: Instant) {
+        for v in 0..VOICES {
+            if self.pending[v].is_some_and(|at| now.duration_since(at) >= PRK4_PENDING_SET) {
+                self.refused(v);
+            }
+        }
+    }
+
+    /// A preset was loaded: its mutes replace ours, so solo ends without restoring.
+    pub fn end_solo(&mut self) {
+        self.solo = None;
+    }
+
+    /// MUTE pressed on voice `v` at `now`: toggles it. Like any mute change it ends solo (no restore).
+    pub fn toggle_mute(&mut self, v: usize, now: Instant) -> Vec<MuteRequest> {
         if !self.known || v >= VOICES {
             return Vec::new();
         }
         self.solo = None;
         let mut want = self.target;
         want[v] = !want[v];
-        self.go(want)
+        self.go(want, now)
     }
 
-    /// SOLO pressed on voice `v`: solo it, move the solo to it, or un-solo it (restore).
-    pub fn toggle_solo(&mut self, v: usize) -> Vec<MuteRequest> {
+    /// SOLO pressed on voice `v` at `now`: solo it, move the solo to it, or un-solo it (restore).
+    pub fn toggle_solo(&mut self, v: usize, now: Instant) -> Vec<MuteRequest> {
         if !self.known || v >= VOICES {
             return Vec::new();
         }
@@ -93,18 +124,18 @@ impl MuteState {
                 solo_flags(v)
             }
         };
-        self.go(want)
+        self.go(want, now)
     }
 
     /// Shows `want` at once and returns the requests for the voices that change.
-    fn go(&mut self, want: Flags) -> Vec<MuteRequest> {
+    fn go(&mut self, want: Flags, now: Instant) -> Vec<MuteRequest> {
         let requests: Vec<MuteRequest> =
             (0..VOICES).filter(|&k| want[k] != self.target[k]).map(|k| (k, want[k])).collect();
         for &(k, _) in &requests {
-            if !self.pending[k] {
+            if self.pending[k].is_none() {
                 self.before[k] = self.target[k];
-                self.pending[k] = true;
             }
+            self.pending[k] = Some(now);
         }
         self.target = want;
         requests

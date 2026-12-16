@@ -39,7 +39,7 @@ Replies come in request order; `changed`/`preset` may arrive between them.
 | `set` | `id`, `value` (normalized 0..1, clamped) |
 | `subscribe` | `on` (default true) |
 | `mute` | `voice` (1..4), `on` (bool): the panel's per-voice mute, saved with the pattern; replies `ok` (optional, H3b) |
-| `trig` | `voice` (1..4), `velocity` (0..1, default 1; accent at the MIDI note-on threshold): hit the voice now; replies `ok` (optional, H3b) |
+| `trig` | `voice` (1..4), `velocity` (above 0 up to 1, default 1; 0 or less is `bad request: ...`, as MIDI velocity 0 is a note-off; accent at the MIDI note-on threshold): hit the voice now; replies `ok` (optional, H3b) |
 
 `mute` and `trig` are optional v1 additions (protocol stays v1). An older PRK-4 answers them
 `bad request: ...` and never sends `mutes`; the Hub only uses them after a `mutes` event, so its

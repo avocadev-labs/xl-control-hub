@@ -37,6 +37,7 @@ pub struct LinkBridge {
     gets: Vec<String>,
     requests: Vec<Value>,
     relist: bool,
+    reconnected: bool,
 }
 
 /// The bridge shared by the runner and the profile (both on the controller thread).
@@ -66,6 +67,12 @@ impl LinkBridge {
     /// True once after a `preset` event: the runner should send `list` again.
     pub fn take_relist(&mut self) -> bool {
         std::mem::take(&mut self.relist)
+    }
+
+    /// A new connection (reconnect or another instance picked): state learned from the old one
+    /// is dropped before its frames are applied.
+    pub fn reconnected(&mut self) {
+        self.reconnected = true;
     }
 
     fn queue_set(&mut self, id: &str, value: f64) {
@@ -150,7 +157,17 @@ impl Prk4Profile {
                     self.mutes.report(on);
                 }
             }
+            Some("error") => {
+                let mute = &frame["request"];
+                if mute["type"] == "mute" {
+                    let voice = mute["voice"].as_u64().and_then(|v| usize::try_from(v).ok());
+                    if let Some(v) = voice.and_then(|v| v.checked_sub(1)) {
+                        self.mutes.refused(v);
+                    }
+                }
+            }
             Some("preset") => {
+                self.mutes.end_solo();
                 // PRK-4 sends no `changed` for a preset load, so pending sets must not mask its values.
                 self.pending.clear();
                 self.bridge.borrow_mut().relist = true;
@@ -243,9 +260,9 @@ impl Prk4Profile {
 
     /// MUTE, TRIG, SOLO. Ignored until PRK-4 reported its mutes (an older PRK-4 never does).
     fn on_voice_button(&mut self, voice: usize, button: VoiceButton) {
-        if !self.mutes.known() {
+        let (true, Some(now)) = (self.mutes.known(), self.now) else {
             return;
-        }
+        };
         let requests = match button {
             VoiceButton::Trig => {
                 self.trig_until[voice] = self.now.map(|now| now + TRIG_FLASH);
@@ -253,13 +270,13 @@ impl Prk4Profile {
                 return;
             }
             VoiceButton::Mute => {
-                let requests = self.mutes.toggle_mute(voice);
+                let requests = self.mutes.toggle_mute(voice, now);
                 let state = if self.mutes.muted(voice) { "ON" } else { "OFF" };
                 self.say(format!("V{} MUTE {state}", voice + 1));
                 requests
             }
             VoiceButton::Solo => {
-                let requests = self.mutes.toggle_solo(voice);
+                let requests = self.mutes.toggle_solo(voice, now);
                 let state = if self.mutes.solo() == Some(voice) { "ON" } else { "OFF" };
                 self.say(format!("V{} SOLO {state}", voice + 1));
                 requests
@@ -403,8 +420,13 @@ impl Profile for Prk4Profile {
         if first {
             self.banner_until = Some(now + PAGE_BANNER_HOLD);
         }
+        if std::mem::take(&mut self.bridge.borrow_mut().reconnected) {
+            self.mutes = MuteState::default();
+            self.trig_until = [None; VOICES];
+        }
         let frames = std::mem::take(&mut self.bridge.borrow_mut().incoming);
         frames.iter().for_each(|f| self.apply_frame(f));
+        self.mutes.expire(now);
         if self.overlay.as_ref().is_some_and(|(_, _, until)| now >= *until) {
             self.overlay = None;
         }

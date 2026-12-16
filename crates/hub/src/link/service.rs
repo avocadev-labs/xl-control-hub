@@ -49,6 +49,8 @@ pub enum LinkUpdate {
     Instances { list: Vec<Instance>, picked: Option<String> },
     /// The reply to a `request`, or the error text (the connection is then dropped).
     Reply(Result<Value, String>),
+    /// A new connection to the picked instance (sent before its first replies).
+    Connected,
     /// A `changed` or `preset` event from the picked instance (subscribed on every connect).
     Event(Value),
 }
@@ -153,7 +155,14 @@ fn execute(link: &mut LinkManager, command: Command, outbox: &Sender<LinkUpdate>
             link.pick(&key);
         }
         Command::Request(request) => {
-            let reply = link.request(&request).map_err(|e| e.to_string());
+            let reply = link.request(&request).map(|mut reply| {
+                // An `error` names no request; attach it so the profile can tell which one failed.
+                if reply["type"] == "error" {
+                    reply["request"] = request;
+                }
+                reply
+            });
+            let reply = reply.map_err(|e| e.to_string());
             let _ = outbox.send(LinkUpdate::Reply(reply));
         }
         Command::Set(id, value) => {
@@ -169,6 +178,7 @@ fn execute(link: &mut LinkManager, command: Command, outbox: &Sender<LinkUpdate>
 
 /// A fresh connection: subscribe to changes and read every parameter (value, text, steps).
 fn on_connect(link: &mut LinkManager, outbox: &Sender<LinkUpdate>) {
+    let _ = outbox.send(LinkUpdate::Connected);
     for request in [json!({"type": "subscribe", "on": true}), json!({"type": "list"})] {
         let reply = link.request(&request).map_err(|e| e.to_string());
         let _ = outbox.send(LinkUpdate::Reply(reply));

@@ -73,12 +73,17 @@ fn read_json(stream: &mut UnixStream) -> io::Result<Value> {
 pub struct LinkClient {
     stream: UnixStream,
     pub instance: Instance,
-    /// `changed`/`preset`/`mutes` events read while waiting for a reply.
+    /// Events (see [`EVENT_TYPES`]) read while waiting for a reply.
     events: VecDeque<Value>,
 }
 
+/// Every unsolicited Plugin → Hub frame type in `docs/LINK_PROTOCOL.md`. Anything else is a
+/// reply; a missing entry makes `request` take that event as its reply and shifts every later
+/// reply by one.
+pub const EVENT_TYPES: [&str; 7] = ["changed", "preset", "mutes", "routes", "offsets", "pattern", "playhead"];
+
 fn is_event(frame: &Value) -> bool {
-    matches!(frame["type"].as_str(), Some("changed" | "preset" | "mutes"))
+    frame["type"].as_str().is_some_and(|t| EVENT_TYPES.contains(&t))
 }
 
 impl LinkClient {
@@ -93,7 +98,7 @@ impl LinkClient {
         Ok(Self { stream, instance, events: VecDeque::new() })
     }
 
-    /// Sends a request and returns the next frame that is not a `changed`/`preset` event
+    /// Sends a request and returns the next frame that is not an event
     /// (events that arrive in between are kept for [`Self::events`]).
     pub fn request(&mut self, request: &Value) -> io::Result<Value> {
         write_frame(&mut self.stream, request.to_string().as_bytes())?;

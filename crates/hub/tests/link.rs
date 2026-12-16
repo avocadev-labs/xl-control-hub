@@ -382,3 +382,41 @@ fn service_drops_a_quit_instance_and_links_its_restart() {
     fake.quit();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn every_protocol_event_between_request_and_reply_is_delivered_not_taken_as_the_reply() {
+    let dir = temp_dir("all-events");
+    let path = dir.join(format!("{}.sock", key(1)));
+    let listener = UnixListener::bind(&path).expect("bind");
+    let hello =
+        json!({"type": "hello", "v": 1, "plugin": "PRK-4", "version": "t", "pid": 1, "instance": 1, "track": null});
+    let events = [
+        json!({"type": "routes", "routes": [null, null, null, null]}),
+        json!({"type": "offsets", "values": [[0.0], [0.0], [0.0], [0.0]]}),
+        json!({"type": "pattern", "voice": 1, "track": {"len": 16}}),
+        json!({"type": "playhead", "pos": [3, -1, -1, -1]}),
+    ];
+    let sent = events.clone();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept");
+        write_frame(&mut stream, hello.to_string().as_bytes()).expect("hello");
+        for reply in [json!({"type": "value", "id": "tune_1", "value": 0.5}), json!({"type": "ok"})] {
+            let _ = read_frame(&mut stream);
+            for event in &sent {
+                write_frame(&mut stream, event.to_string().as_bytes()).expect("event");
+            }
+            write_frame(&mut stream, reply.to_string().as_bytes()).expect("reply");
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    });
+    let mut client = xl_control_hub::link::LinkClient::connect(&path).expect("connect");
+    let first = client.request(&json!({"type": "get", "id": "tune_1"})).expect("get");
+    assert_eq!(first["type"], "value", "{first:?}");
+    let second = client.request(&json!({"type": "set", "id": "tune_1", "value": 0.5})).expect("set");
+    assert_eq!(second["type"], "ok", "{second:?}");
+    let got = client.events().expect("events");
+    let want: Vec<Value> = events.iter().chain(events.iter()).cloned().collect();
+    assert_eq!(got, want);
+    server.join().expect("server");
+    let _ = std::fs::remove_dir_all(&dir);
+}

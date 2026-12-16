@@ -7,6 +7,8 @@ pub mod mapping;
 pub mod mutes;
 pub mod pending;
 pub mod routes;
+pub mod seq;
+pub mod seq_page;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -20,12 +22,13 @@ use serde_json::{Value, json};
 use crate::config::{OLED_OVERLAY_HOLD, PAGE_BANNER_HOLD, PRK4_PENDING_SET, TRIG_FLASH};
 use crate::profile::{Action, Profile};
 use mapping::{
-    LFO_COLOUR, PAGES, RouteControl, Takeover, Target, VOICE_COLOURS, VOICES, VoiceButton, is_global, label, relative,
-    route_control, step, target, voice_button, voice_of,
+    LFO_COLOUR, PAGES, RouteControl, SEQ, Takeover, Target, VOICE_COLOURS, VOICES, VoiceButton, is_global, label,
+    relative, route_control, step, target, voice_button, voice_of,
 };
 use mutes::{Flags, MuteState};
 use pending::Reported;
 use routes::Route;
+use seq_page::SeqPage;
 
 /// Link values this close to a pending set count as its echo (one encoder step is 1/128).
 /// Exact echo matching relies on PRK-4's params having no `step_size`/skew (PRK-4 `params.rs`), so
@@ -126,6 +129,8 @@ pub struct Prk4Profile {
     routes: Reported<Route>,
     trig_until: [Option<Instant>; VOICES],
     banner_until: Option<Instant>,
+    /// SEQ page: steps of the selected voice.
+    seq: SeqPage,
 }
 
 impl Prk4Profile {
@@ -145,6 +150,7 @@ impl Prk4Profile {
             routes: Reported::default(),
             trig_until: [None; VOICES],
             banner_until: None,
+            seq: SeqPage::default(),
         }
     }
 
@@ -172,6 +178,8 @@ impl Prk4Profile {
                     self.routes.report(routes);
                 }
             }
+            Some("pattern") => self.seq.report_row(frame),
+            Some("playhead") => self.seq.report_playhead(frame),
             Some("error") => {
                 let request = &frame["request"];
                 let voice = request["voice"].as_u64().and_then(|v| usize::try_from(v).ok());
@@ -183,6 +191,7 @@ impl Prk4Profile {
                     Some("route") => {
                         self.routes.refused(v);
                     }
+                    Some("step" | "track") => self.seq.refused(v),
                     _ => {}
                 }
             }
@@ -424,6 +433,9 @@ impl Prk4Profile {
     }
 
     fn led(&self, control: ControlId) -> Option<Rgb> {
+        if self.page == SEQ {
+            return self.seq_led(control)?;
+        }
         if let Some(led) = self.voice_button_led(control).or_else(|| self.route_led(control)) {
             return led;
         }
@@ -448,7 +460,11 @@ impl Prk4Profile {
     }
 
     fn draw_overlay(&self, canvas: &mut Canvas<'_>, control: ControlId, id: &str) {
-        let title = match voice_of(control) {
+        let voice = match control {
+            ControlId::Fader(col) if self.page == SEQ => Some(usize::from(col)),
+            _ => voice_of(control),
+        };
+        let title = match voice {
             Some(v) if !is_global(id) => format!("V{} {}", v + 1, label(id)),
             _ => label(id).to_owned(),
         };
@@ -514,12 +530,14 @@ impl Profile for Prk4Profile {
         if std::mem::take(&mut self.bridge.borrow_mut().reconnected) {
             self.mutes = MuteState::default();
             self.routes = Reported::default();
+            self.seq = SeqPage::default();
             self.trig_until = [None; VOICES];
         }
         let frames = std::mem::take(&mut self.bridge.borrow_mut().incoming);
         frames.iter().for_each(|f| self.apply_frame(f));
         self.mutes.expire(now);
         self.routes.expire(now);
+        self.seq.expire(now);
         if self.overlay.as_ref().is_some_and(|(_, _, until)| now >= *until) {
             self.overlay = None;
         }
@@ -530,6 +548,9 @@ impl Profile for Prk4Profile {
 
     fn handle(&mut self, page: usize, event: &InputEvent) -> Vec<Action> {
         self.page = page;
+        if page == SEQ && self.seq_handle(event) {
+            return Vec::new();
+        }
         match *event {
             InputEvent::Pressed(ControlId::Nav(Nav::Shift)) => self.shift = true,
             InputEvent::Released(ControlId::Nav(Nav::Shift)) => self.shift = false,
@@ -548,7 +569,11 @@ impl Profile for Prk4Profile {
     fn leds(&self, _page: usize) -> Vec<(ControlId, Rgb)> {
         let encoders = (0..3).flat_map(|row| (0..8).map(move |col| ControlId::Encoder { row, col }));
         let buttons = (0..2).flat_map(|row| (0..8).map(move |col| ControlId::Button { row, col }));
-        encoders.chain(buttons).filter_map(|c| self.led(c).map(|rgb| (c, rgb))).collect()
+        let mut leds: Vec<_> = encoders.chain(buttons).filter_map(|c| self.led(c).map(|rgb| (c, rgb))).collect();
+        if self.page == SEQ {
+            leds.extend(self.seq_nav_leds());
+        }
+        leds
     }
 
     fn draw(&self, page: usize, bitmap: &mut Bitmap) {
@@ -564,7 +589,8 @@ impl Profile for Prk4Profile {
             canvas.text_centered(24, PAGES[page], 2, Ink::On);
         } else {
             canvas.text(0, 0, &format!("PRK-4 {}", PAGES[page]), 1, Ink::On);
-            canvas.text_centered(28, "V1  V2  V3  V4", 1, Ink::On);
+            let body = if page == SEQ { self.seq_title() } else { "V1  V2  V3  V4".to_owned() };
+            canvas.text_centered(28, &body, 1, Ink::On);
         }
     }
 }

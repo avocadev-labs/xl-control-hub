@@ -161,8 +161,9 @@ impl Prk4Profile {
             }
             (1, true) => {
                 let Some(&setting) = SETTINGS.get(col) else { return };
-                let want = self.seq.row().with_setting(setting, dir);
-                self.edit_row(want, vec![want.track_request(voice)]);
+                let old = self.seq.row();
+                let want = old.with_setting(setting, dir);
+                self.edit_row(want, vec![want.track_request(&old, voice)]);
                 self.say(format!("V{} {}", voice + 1, want.setting_label(setting)));
             }
             (1, false) => {

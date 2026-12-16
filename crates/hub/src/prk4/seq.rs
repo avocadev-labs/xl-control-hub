@@ -125,7 +125,8 @@ impl Step {
             StepOption::Chance => {
                 let i = CHANCES.iter().position(|c| (c - self.prob).abs() < 1e-6).unwrap_or(0);
                 let prob = CHANCES[nudge(i, dir, CHANCES.len())];
-                Self { prob, cond: if prob < 1.0 { None } else { self.cond }, ..self }
+                // Setting a chance turns the trig on (panel cycleProb rule).
+                Self { prob, on: true, cond: if prob < 1.0 { None } else { self.cond }, ..self }
             }
             StepOption::Ratchet => {
                 let ratchet = nudge(usize::from(self.ratchet.max(1) - 1), dir, usize::from(MAX_RATCHET)) + 1;
@@ -171,6 +172,8 @@ impl Step {
 
     /// The link `step` request turning `old` into `self` (only the fields that differ).
     pub fn request(self, old: Self, voice: usize, step: usize) -> Value {
+        // Turning a trig off resets the step on PRK-4, so the other fields are sent unless it is off now.
+        let keep = self.on || !old.on;
         let mut req = json!({"type": "step", "voice": voice + 1, "step": step + 1});
         if self.on != old.on {
             req["on"] = json!(self.on);
@@ -178,16 +181,16 @@ impl Step {
         if self.accent != old.accent {
             req["accent"] = json!(self.accent);
         }
-        if self.prob != old.prob && self.on == old.on {
+        if self.prob != old.prob && keep {
             req["prob"] = json!(self.prob);
         }
-        if self.ratchet != old.ratchet && self.on == old.on {
+        if self.ratchet != old.ratchet && keep {
             req["ratchet"] = json!(self.ratchet);
         }
-        if self.cond != old.cond && self.on == old.on {
+        if self.cond != old.cond && keep {
             req["cond"] = self.cond.map_or(Value::Null, |(a, b)| json!([a, b]));
         }
-        if let Some(i) = (0..DESTS.len()).find(|&i| self.locks[i] != old.locks[i] && self.on == old.on) {
+        if let Some(i) = (0..DESTS.len()).find(|&i| self.locks[i] != old.locks[i] && keep) {
             req["lock"] = json!({"param": DESTS[i], "value": self.locks[i]});
         }
         req
@@ -245,10 +248,26 @@ impl Row {
         }
     }
 
-    /// The link `track` request for this row's settings on `voice` (0-based).
-    pub fn track_request(&self, voice: usize) -> Value {
-        json!({"type": "track", "voice": voice + 1, "len": self.len, "dir": self.dir, "rate": self.rate,
-            "groove": self.groove, "shuffle": self.shuffle})
+    /// The link `track` request turning `old`'s settings into this row's on `voice` (0-based): only
+    /// the changed fields, so a notch here never overwrites a panel change to another setting.
+    pub fn track_request(&self, old: &Self, voice: usize) -> Value {
+        let mut req = json!({"type": "track", "voice": voice + 1});
+        if self.len != old.len {
+            req["len"] = json!(self.len);
+        }
+        if self.dir != old.dir {
+            req["dir"] = json!(self.dir);
+        }
+        if self.rate != old.rate {
+            req["rate"] = json!(self.rate);
+        }
+        if self.groove != old.groove {
+            req["groove"] = json!(self.groove);
+        }
+        if self.shuffle != old.shuffle {
+            req["shuffle"] = json!(self.shuffle);
+        }
+        req
     }
 }
 
@@ -269,7 +288,8 @@ pub fn parse(frame: &Value) -> Option<(usize, Row)> {
         let mut locks = [None; 8];
         if let Some(map) = s["locks"].as_object() {
             for (i, name) in DESTS.iter().enumerate() {
-                locks[i] = map.get(*name).and_then(Value::as_f64);
+                // PRK-4 echoes its f32 as the shortest decimal (0.8): round it like our targets.
+                locks[i] = map.get(*name).and_then(Value::as_f64).map(as_stored);
             }
         }
         *slot = Step {

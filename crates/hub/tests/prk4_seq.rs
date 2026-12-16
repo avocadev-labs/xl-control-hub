@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use xl_control_hub::Profile;
 use xl_control_hub::config::PRK4_MUTE_PENDING;
 use xl_control_hub::prk4::mapping::{SEQ, Target, VOICE_COLOURS, target};
-use xl_control_hub::prk4::seq::{Row, Setting, Step, StepOption};
+use xl_control_hub::prk4::seq::{self, Row, Setting, Step, StepOption};
 use xl_control_hub::prk4::{LinkBridge, Prk4Profile, SharedBridge};
 
 fn btn(step: u8) -> ControlId {
@@ -126,10 +126,7 @@ fn no_held_step_row_one_is_sound_and_row_two_track_settings() {
     let (mut p, bridge, _) = profile(true);
     p.handle(SEQ, &turn(1, 0, -1));
     p.handle(SEQ, &turn(1, 3, 1));
-    assert_eq!(
-        bridge.borrow_mut().take_requests()[1],
-        json!({"type": "track", "voice": 1, "len": 15, "dir": 0, "rate": 3, "groove": 4, "shuffle": 0})
-    );
+    assert_eq!(bridge.borrow_mut().take_requests()[1], json!({"type": "track", "voice": 1, "rate": 3}));
     p.handle(SEQ, &InputEvent::Pressed(ControlId::Nav(Nav::TrackNext)));
     p.handle(SEQ, &turn(0, 4, 1));
     assert_eq!(bridge.borrow_mut().take_sets(), vec![("cut_2".to_owned(), 0.5 + 1.0 / 128.0)]);
@@ -175,4 +172,33 @@ fn step_rules_match_prk4() {
     assert_eq!(r.rate, 5, "x1 -> x3/2 -> x2");
     assert_eq!(Row::default().with_setting(Setting::Divide, -1).rate, 4, "x1 is the end of DIVIDE");
     assert_eq!(Row::default().with_setting(Setting::Groove, 1).groove, 0, "off -> A");
+}
+
+#[test]
+fn chance_on_an_off_step_turns_the_trig_on_and_is_sent() {
+    let s = Step::default().with_option(StepOption::Chance, 1);
+    assert!(s.on);
+    let req = s.request(Step::default(), 0, 0);
+    assert_eq!((req["on"].clone(), req["prob"].clone()), (json!(true), json!(0.9)));
+}
+
+#[test]
+fn echoed_f32_lock_matches_our_target() {
+    // 0.8 is not exact in binary: PRK-4 echoes its f32 as the shortest decimal.
+    let want = Step { on: true, ..Step::default() }.with_lock_turned(4, 1, 0.8);
+    #[allow(clippy::cast_possible_truncation)]
+    let echoed: f64 = format!("{}", want.locks[4].unwrap() as f32).parse().unwrap();
+    let mut step = json!({"on": true, "acc": false, "prob": 1.0, "rat": 1, "cond": null, "locks": {}});
+    step["locks"]["cut"] = json!(echoed);
+    let mut steps = vec![step_json(false, false); 16];
+    steps[0] = step;
+    let (_, row) = seq::parse(&pattern(1, steps)).unwrap();
+    assert_eq!(row.steps[0], want, "our own echo is not an outside change");
+}
+
+#[test]
+fn track_request_sends_only_the_changed_setting() {
+    let old = Row::default();
+    let req = old.with_setting(Setting::Groove, 1).track_request(&old, 0);
+    assert_eq!(req, json!({"type": "track", "voice": 1, "groove": 0}));
 }

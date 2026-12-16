@@ -1,0 +1,117 @@
+//! Pure MUTE / SOLO state for the SOUND page. Mute lives in PRK-4 (link `mute` request, `mutes`
+//! event); SOLO is Hub-side: soloing a voice mutes the other three and remembers their earlier
+//! states, un-solo restores them, one solo at a time (another SOLO moves it), and a mute change
+//! from anywhere else while soloed ends solo without restoring. No I/O, so it is unit tested.
+
+use super::mapping::VOICES;
+
+/// Mute flags per voice.
+pub type Flags = [bool; VOICES];
+
+/// A mute request to send: voice (0-based) and the wanted state.
+pub type MuteRequest = (usize, bool);
+
+#[derive(Clone, Copy, Debug)]
+struct Solo {
+    voice: usize,
+    saved: Flags,
+}
+
+/// See the module documentation.
+#[derive(Clone, Debug, Default)]
+pub struct MuteState {
+    /// Flags shown: what we asked for, or PRK-4's last report.
+    target: Flags,
+    /// Flags before our unconfirmed requests (valid while `pending` is set for that voice).
+    before: Flags,
+    pending: Flags,
+    /// PRK-4 sent `mutes` at least once (an older PRK-4 never does: buttons stay dark).
+    known: bool,
+    solo: Option<Solo>,
+}
+
+impl MuteState {
+    /// Whether PRK-4 supports mute (it sent a `mutes` event).
+    pub fn known(&self) -> bool {
+        self.known
+    }
+
+    /// Whether voice `v` is (or is being) muted.
+    pub fn muted(&self, v: usize) -> bool {
+        self.target.get(v).copied().unwrap_or(false)
+    }
+
+    /// The soloed voice, if any.
+    pub fn solo(&self) -> Option<usize> {
+        self.solo.map(|s| s.voice)
+    }
+
+    /// Takes PRK-4's `mutes` report. Echoes of our own requests (each voice either at our target
+    /// or, while pending, still at its earlier value) keep the shown state; anything else is a
+    /// change from elsewhere: it is taken as is and ends solo without restoring.
+    pub fn report(&mut self, on: Flags) {
+        let ours = (0..VOICES).all(|k| on[k] == self.target[k] || (self.pending[k] && on[k] == self.before[k]));
+        if self.known && ours {
+            if on == self.target {
+                self.pending = Flags::default();
+            }
+            return;
+        }
+        self.known = true;
+        self.solo = None;
+        self.target = on;
+        self.pending = Flags::default();
+    }
+
+    /// MUTE pressed on voice `v`: toggles it. Like any mute change it ends solo (no restore).
+    pub fn toggle_mute(&mut self, v: usize) -> Vec<MuteRequest> {
+        if !self.known || v >= VOICES {
+            return Vec::new();
+        }
+        self.solo = None;
+        let mut want = self.target;
+        want[v] = !want[v];
+        self.go(want)
+    }
+
+    /// SOLO pressed on voice `v`: solo it, move the solo to it, or un-solo it (restore).
+    pub fn toggle_solo(&mut self, v: usize) -> Vec<MuteRequest> {
+        if !self.known || v >= VOICES {
+            return Vec::new();
+        }
+        let want = match self.solo {
+            Some(s) if s.voice == v => {
+                self.solo = None;
+                s.saved
+            }
+            Some(s) => {
+                self.solo = Some(Solo { voice: v, saved: s.saved });
+                solo_flags(v)
+            }
+            None => {
+                self.solo = Some(Solo { voice: v, saved: self.target });
+                solo_flags(v)
+            }
+        };
+        self.go(want)
+    }
+
+    /// Shows `want` at once and returns the requests for the voices that change.
+    fn go(&mut self, want: Flags) -> Vec<MuteRequest> {
+        let requests: Vec<MuteRequest> =
+            (0..VOICES).filter(|&k| want[k] != self.target[k]).map(|k| (k, want[k])).collect();
+        for &(k, _) in &requests {
+            if !self.pending[k] {
+                self.before[k] = self.target[k];
+                self.pending[k] = true;
+            }
+        }
+        self.target = want;
+        requests
+    }
+}
+
+/// Every voice muted except `v`.
+fn solo_flags(v: usize) -> Flags {
+    std::array::from_fn(|k| k != v)
+}

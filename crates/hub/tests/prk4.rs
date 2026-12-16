@@ -7,7 +7,10 @@ use std::time::Instant;
 use avocado_hal::{ControlId, InputEvent, Nav};
 use serde_json::json;
 use xl_control_hub::Profile;
-use xl_control_hub::prk4::mapping::{Takeover, Target, VOICE_COLOURS, label, relative, step, target};
+use xl_control_hub::prk4::mapping::{
+    Takeover, Target, VOICE_COLOURS, VoiceButton, label, relative, step, target, voice_button,
+};
+use xl_control_hub::prk4::mutes::{Flags, MuteState};
 use xl_control_hub::prk4::{LinkBridge, Prk4Profile, SharedBridge};
 
 fn enc(row: u8, col: u8) -> ControlId {
@@ -41,11 +44,81 @@ fn columns_map_to_voices_and_params() {
 }
 
 #[test]
-fn mute_trig_solo_are_unassigned() {
+fn mute_trig_solo_are_voice_buttons_not_params() {
     assert_eq!(target(btn(1, 1), false), None, "MUTE");
     assert_eq!(target(btn(1, 0), true), None, "TRIG");
     assert_eq!(target(btn(1, 1), true), None, "SOLO");
     assert_eq!(target(ControlId::Nav(Nav::PageUp), false), None);
+    assert_eq!(voice_button(btn(1, 3), false), Some((1, VoiceButton::Mute)));
+    assert_eq!(voice_button(btn(1, 4), true), Some((2, VoiceButton::Trig)));
+    assert_eq!(voice_button(btn(1, 7), true), Some((3, VoiceButton::Solo)));
+    assert_eq!(voice_button(btn(1, 0), false), None, "VCF");
+    assert_eq!(voice_button(btn(0, 1), false), None);
+}
+
+fn known(on: Flags) -> MuteState {
+    let mut m = MuteState::default();
+    m.report(on);
+    m
+}
+
+#[test]
+fn mute_toggles_and_waits_for_prk4() {
+    let mut m = MuteState::default();
+    assert!(m.toggle_mute(0).is_empty(), "nothing before PRK-4 reports mutes");
+    m.report([false; 4]);
+    assert_eq!(m.toggle_mute(1), vec![(1, true)]);
+    assert!(m.muted(1));
+    m.report([false; 4]); // stale, sent before PRK-4 applied ours
+    assert!(m.muted(1));
+    m.report([false, true, false, false]);
+    assert_eq!(m.toggle_mute(1), vec![(1, false)]);
+}
+
+#[test]
+fn solo_mutes_others_moves_and_restores() {
+    let mut m = known([false, true, false, false]);
+    assert_eq!(m.toggle_solo(2), vec![(0, true), (3, true)]);
+    assert_eq!(m.solo(), Some(2));
+    m.report([true, true, false, false]); // part-way echo
+    assert_eq!(m.solo(), Some(2));
+    m.report([true, true, false, true]);
+    assert_eq!(m.toggle_solo(0), vec![(0, false), (2, true)], "solo moves");
+    m.report([false, true, true, true]);
+    assert_eq!(m.toggle_solo(0), vec![(2, false), (3, false)], "un-solo restores");
+    assert_eq!(m.solo(), None);
+    assert!(m.muted(1) && !m.muted(0) && !m.muted(2) && !m.muted(3), "earlier states restored");
+}
+
+#[test]
+fn outside_mute_change_ends_solo_without_restoring() {
+    let mut m = known([false; 4]);
+    m.toggle_solo(0);
+    m.report([false, true, true, true]);
+    m.report([false, false, true, true]); // panel unmuted voice 2
+    assert_eq!(m.solo(), None);
+    assert!(!m.muted(1) && m.muted(2));
+    let mut m = known([false; 4]);
+    m.toggle_solo(0);
+    m.toggle_mute(3);
+    assert_eq!(m.solo(), None, "own MUTE also ends solo");
+}
+
+#[test]
+fn profile_sends_mute_and_trig_and_lights_leds() {
+    let (mut profile, bridge, now) = profile_with_params();
+    profile.handle(0, &InputEvent::Pressed(btn(1, 1)));
+    assert!(bridge.borrow_mut().take_requests().is_empty(), "dark before mutes");
+    assert!(profile.leds(0).iter().all(|(c, _)| *c != btn(1, 1)));
+    bridge.borrow_mut().push(json!({"type": "mutes", "on": [false, false, false, false]}));
+    profile.tick(now);
+    profile.handle(0, &InputEvent::Pressed(btn(1, 1)));
+    assert_eq!(bridge.borrow_mut().take_requests(), vec![json!({"type": "mute", "voice": 1, "on": true})]);
+    assert!(profile.leds(0).contains(&(btn(1, 1), VOICE_COLOURS[0])));
+    profile.handle(0, &InputEvent::Pressed(ControlId::Nav(Nav::Shift)));
+    profile.handle(0, &InputEvent::Pressed(btn(1, 2)));
+    assert_eq!(bridge.borrow_mut().take_requests(), vec![json!({"type": "trig", "voice": 2, "velocity": 1.0})]);
+    assert!(profile.leds(0).contains(&(btn(1, 2), VOICE_COLOURS[1])), "TRIG flashes");
 }
 
 #[test]

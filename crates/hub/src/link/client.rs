@@ -73,12 +73,12 @@ fn read_json(stream: &mut UnixStream) -> io::Result<Value> {
 pub struct LinkClient {
     stream: UnixStream,
     pub instance: Instance,
-    /// `changed`/`preset` events read while waiting for a reply.
+    /// `changed`/`preset`/`mutes` events read while waiting for a reply.
     events: VecDeque<Value>,
 }
 
 fn is_event(frame: &Value) -> bool {
-    matches!(frame["type"].as_str(), Some("changed" | "preset"))
+    matches!(frame["type"].as_str(), Some("changed" | "preset" | "mutes"))
 }
 
 impl LinkClient {

@@ -109,6 +109,57 @@ pub fn load(dir: &Path) -> Option<Target> {
     std::fs::read_to_string(dir.join(CHOICE_FILE)).ok().and_then(|t| parse(&t))
 }
 
+/// Parses a `--pick` argument: `auto`, `drums`, `ableton`, `generic` or `prk4:<pid>-<instance>`.
+/// `Ok(None)` = automatic.
+pub fn parse_pick(arg: &str) -> Result<Option<Target>, String> {
+    match arg {
+        "auto" => Ok(None),
+        "drums" => Ok(Some(Target::Drums)),
+        "ableton" => Ok(Some(Target::Handback(Handback::Ableton))),
+        "generic" => Ok(Some(Target::Handback(Handback::Generic))),
+        _ => arg
+            .strip_prefix("prk4:")
+            .filter(|k| valid_key(k))
+            .map(|k| Some(Target::Prk4(k.into())))
+            .ok_or_else(|| format!("unknown choice {arg:?} (auto, drums, ableton, generic, prk4:<pid>-<instance>)")),
+    }
+}
+
+/// Notices when another process (`xl-control-hub --pick`, later the menu bar) rewrites `choice.json`,
+/// so the running Hub applies it without a restart. Compares the file contents, which is cheap at 1 Hz.
+#[derive(Default)]
+pub struct ChoiceWatcher {
+    last: Option<String>,
+}
+
+impl ChoiceWatcher {
+    /// Records what the Hub itself saved, so its own write is not reported as a change.
+    pub fn note(&mut self, choice: Option<&Target>) {
+        self.last = Some(serialize(choice));
+    }
+
+    /// The new choice (`Some(None)` = automatic) when the file in `dir` changed to valid contents
+    /// since the last call; `None` when unchanged, missing or invalid (an invalid edit is ignored).
+    pub fn poll(&mut self, dir: &Path) -> Option<Option<Target>> {
+        let text = std::fs::read_to_string(dir.join(CHOICE_FILE)).ok()?;
+        if self.last.as_deref() == Some(text.as_str()) {
+            return None;
+        }
+        let choice = parse_file(&text)?;
+        self.last = Some(text);
+        Some(choice)
+    }
+}
+
+/// Like [`parse`], but tells a valid "auto" (`Some(None)`) from invalid contents (`None`).
+fn parse_file(text: &str) -> Option<Option<Target>> {
+    let value: Value = serde_json::from_str(text).ok()?;
+    if value.get("choice")?.as_str()? == "auto" {
+        return Some(None);
+    }
+    parse(text).map(Some)
+}
+
 /// Saves `choice` to `dir` (write to a temporary file, then rename, so a crash never leaves half a file).
 pub fn save(dir: &Path, choice: Option<&Target>) -> Result<(), String> {
     let path = dir.join(CHOICE_FILE);

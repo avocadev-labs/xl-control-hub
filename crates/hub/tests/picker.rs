@@ -152,3 +152,14 @@ fn gone_choice_falls_back_to_automatic() {
     assert_eq!(choice::resolve(Some(&Target::Drums), &keys, None, false), Route::Prk4("1-1".into()));
     assert_eq!(choice::resolve(Some(&Target::Prk4("9-9".into())), &[], None, true), Route::Drums);
 }
+
+#[test]
+fn pick_argument_parses_every_choice() {
+    assert_eq!(choice::parse_pick("auto"), Ok(None));
+    assert_eq!(choice::parse_pick("drums"), Ok(Some(Target::Drums)));
+    assert_eq!(choice::parse_pick("ableton"), Ok(Some(Target::Handback(Handback::Ableton))));
+    assert_eq!(choice::parse_pick("generic"), Ok(Some(Target::Handback(Handback::Generic))));
+    assert_eq!(choice::parse_pick("prk4:42-1"), Ok(Some(Target::Prk4("42-1".into()))));
+    assert!(choice::parse_pick("prk4:x").is_err());
+    assert!(choice::parse_pick("live").is_err());
+}

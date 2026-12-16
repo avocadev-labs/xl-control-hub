@@ -6,7 +6,7 @@
 use std::time::Instant;
 
 use avocado_display::DisplayCommand;
-use avocado_hal::{ControlId, Decoded, MidiProfile};
+use avocado_hal::{ControlId, Decoded, InputEvent, MidiProfile};
 use avocado_lcxl3::protocol::{SURFACE_DAW_MIXER, feature};
 use avocado_lcxl3::{LaunchControlXl3, led_controls};
 
@@ -34,6 +34,9 @@ pub struct Hub<P: PortProvider> {
     current: Option<Target>,
     picked: Option<Target>,
     handed_back: Option<Handback>,
+    /// The control whose press selected in the picker: its release is swallowed too, so the
+    /// profile never sees an unmatched `Released`.
+    swallow_release: Option<ControlId>,
 }
 
 /// True for the device's surface-mode report that the Mode button causes: channel 7 CC 30 with any
@@ -60,6 +63,7 @@ impl<P: PortProvider> Hub<P> {
             current: None,
             picked: None,
             handed_back: None,
+            swallow_release: None,
         }
     }
 
@@ -201,7 +205,12 @@ impl<P: PortProvider> Hub<P> {
                         if let Outcome::Selected(target) = self.picker.handle(&event, now) {
                             self.status.push(format!("picked {target:?}"));
                             self.picked = Some(target);
+                            if let InputEvent::Pressed(id) = event {
+                                self.swallow_release = Some(id);
+                            }
                         }
+                    } else if matches!(event, InputEvent::Released(id) if self.swallow_release == Some(id)) {
+                        self.swallow_release = None;
                     } else {
                         let actions = self.profiles.handle(&event);
                         self.apply(actions);

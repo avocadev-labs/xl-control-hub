@@ -3,8 +3,11 @@
 //! on the OLED (Mode button, remembered in `choice.json`) while it is available; otherwise PRK-4 if
 //! an instance is linked, then AVOCADO DRUMS while its link is up, then the Echo profile. Picking
 //! Ableton Live or Generic MIDI hands the controller back; since the hub then cannot see the Mode
-//! button, `--pick auto` (or the menu bar, H10b) takes it back. The hub holds `hub.lock` for its
-//! lifetime so AVOCADO DRUMS leaves the controller alone (DECISIONS #7, #9).
+//! button, `xl-control-hub --pick auto` (or the menu bar, H10b) takes it back. `--pick <choice>` only
+//! rewrites `choice.json` (without `hub.lock`) and exits; the running hub re-reads that file every
+//! second and applies a changed, valid choice. A remembered hand-back is applied before the first
+//! tick, so the hub never opens the ports Live owns. The hub holds `hub.lock` for its lifetime so
+//! AVOCADO DRUMS leaves the controller alone (DECISIONS #7, #9).
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -13,8 +16,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use xl_control_hub::choice::{self, Route, Target};
-use xl_control_hub::config::{DRUMS_ADDRESS, DRUMS_RELEASE_POLL, DRUMS_RELEASE_WARN, HUB_TAKEOVER_DELAY, LOOP_PERIOD};
+use xl_control_hub::choice::{self, ChoiceWatcher, Route, Target};
+use xl_control_hub::config::{
+    CHOICE_POLL, DRUMS_ADDRESS, DRUMS_RELEASE_POLL, DRUMS_RELEASE_WARN, HUB_TAKEOVER_DELAY, LOOP_PERIOD,
+};
 use xl_control_hub::drums::{DrumsLink, DrumsProfile, SharedDrums};
 use xl_control_hub::echo::EchoProfile;
 use xl_control_hub::link::{Instance, LinkService, LinkUpdate, socket_dir};
@@ -29,15 +34,17 @@ const ECHO: usize = 0;
 const PRK4: usize = 1;
 const DRUMS: usize = 2;
 
-/// Command-line override that clears the remembered choice (automatic again).
-const PICK_AUTO_ARGS: [&str; 2] = ["--pick", "auto"];
+const USAGE: &str = "usage: xl-control-hub [--pick auto|drums|ableton|generic|prk4:<pid>-<instance>]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let pick_auto = args == PICK_AUTO_ARGS;
-    if !args.is_empty() && !pick_auto {
-        eprintln!("usage: xl-control-hub [--pick auto]");
-        std::process::exit(2);
+    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        [] => {}
+        ["--pick", arg] => pick_and_exit(arg),
+        _ => {
+            eprintln!("{USAGE}");
+            std::process::exit(2);
+        }
     }
     let running = Arc::new(AtomicBool::new(true));
     let flag = Arc::clone(&running);
@@ -89,10 +96,13 @@ fn main() {
             None
         }
     });
-    let mut choice = if pick_auto { None } else { choice::load(&dir) };
-    if pick_auto {
-        remember(&dir, None);
+    let mut choice = choice::load(&dir);
+    let mut watcher = ChoiceWatcher::default();
+    watcher.note(choice.as_ref());
+    if let Some(Target::Handback(kind)) = choice {
+        hub.hand_back(kind);
     }
+    let mut next_choice_poll = Instant::now() + CHOICE_POLL;
     let mut links = Links::default();
     println!("xl-control-hub: waiting for the Launch Control XL 3 (Ctrl-C to quit)");
     while running.load(Ordering::SeqCst) {
@@ -101,6 +111,14 @@ fn main() {
         if let Some(pick) = hub.take_pick() {
             choice = Some(pick);
             remember(&dir, choice.as_ref());
+            watcher.note(choice.as_ref());
+        }
+        if Instant::now() >= next_choice_poll {
+            next_choice_poll = Instant::now() + CHOICE_POLL;
+            if let Some(changed) = watcher.poll(&dir) {
+                println!("instrument choice changed: {changed:?}");
+                choice = changed;
+            }
         }
         if let Some(link) = link.as_ref() {
             poll_link(link, &bridge, &mut links);
@@ -123,6 +141,29 @@ fn main() {
 struct Links {
     instances: Vec<Instance>,
     picked: Option<String>,
+}
+
+/// `--pick`: writes the choice for the running hub to pick up (no `hub.lock`, so it works while the
+/// hub runs) and exits.
+fn pick_and_exit(arg: &str) -> ! {
+    let picked = choice::parse_pick(arg).unwrap_or_else(|e| {
+        eprintln!("xl-control-hub: {e}\n{USAGE}");
+        std::process::exit(2);
+    });
+    let Some(dir) = support_dir() else {
+        eprintln!("xl-control-hub: cannot save the instrument choice: no HOME");
+        std::process::exit(1);
+    };
+    match choice::save(&dir, picked.as_ref()) {
+        Ok(()) => {
+            println!("instrument choice saved: {picked:?}; a running hub applies it within a second");
+            std::process::exit(0);
+        }
+        Err(e) => {
+            eprintln!("xl-control-hub: cannot save the instrument choice: {e}");
+            std::process::exit(1);
+        }
+    }
 }
 
 /// Saves the choice, reporting (not failing) when the settings file cannot be written.

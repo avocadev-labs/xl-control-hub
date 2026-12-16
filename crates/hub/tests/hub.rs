@@ -251,3 +251,71 @@ fn hand_back_releases_and_stays_off_until_resume() {
     assert!(rig.hub.connected());
     assert_eq!(rig.hub.handed_back(), None);
 }
+
+#[test]
+fn release_of_the_selecting_press_does_not_reach_the_profile() {
+    use avocado_lcxl3::protocol::PLAY;
+    let mut rig = Rig::connected(1);
+    rig.hub.set_instruments(xl_control_hub::picker::entries(&[], false));
+    rig.input(&MODE_PRESS);
+    rig.input(&[0xB0, PLAY, 0x7F]);
+    rig.tick(100);
+    assert!(rig.hub.take_pick().is_some());
+    rig.hub.take_status();
+    rig.input(&[0xB0, PLAY, 0x00]);
+    rig.tick(100);
+    assert!(!rig.hub.take_status().iter().any(|l| l.contains("= OFF")), "the release was swallowed");
+    rig.input(&[0xB0, PLAY, 0x7F]);
+    rig.input(&[0xB0, PLAY, 0x00]);
+    rig.tick(100);
+    let status = rig.hub.take_status();
+    assert!(status.iter().any(|l| l.contains("= ON")) && status.iter().any(|l| l.contains("= OFF")), "{status:?}");
+}
+
+#[test]
+fn remembered_hand_back_never_opens_the_ports() {
+    use xl_control_hub::choice::Handback;
+    let mut rig = Rig::with_profiles(1);
+    rig.hub.hand_back(Handback::Ableton);
+    rig.tick(0);
+    rig.tick(5000);
+    assert_eq!(rig.wire.borrow().opens, 0);
+    assert!(rig.sent().is_empty());
+}
+
+/// A `--pick` written by another process while the hub runs: hand-back closes the device, `auto`
+/// afterwards reopens it exactly once (the route step of the runner, with a fake transport).
+#[test]
+fn choice_file_change_applies_while_running() {
+    use xl_control_hub::choice::{self, ChoiceWatcher, Handback, Route, Target};
+    let dir = std::env::temp_dir().join(format!("xlhub-choice-watch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut watcher = ChoiceWatcher::default();
+    watcher.note(None);
+    choice::save(&dir, None).expect("save");
+    let mut rig = Rig::connected(1);
+    let apply = |rig: &mut Rig, watcher: &mut ChoiceWatcher| {
+        if let Some(changed) = watcher.poll(&dir) {
+            match choice::resolve(changed.as_ref(), &[], None, false) {
+                Route::Handback(kind) => rig.hub.hand_back(kind),
+                _ => rig.hub.resume(),
+            }
+        }
+        rig.tick(1000);
+    };
+    apply(&mut rig, &mut watcher);
+    assert!(rig.hub.connected(), "unchanged file: nothing happens");
+    choice::save(&dir, Some(&Target::Handback(Handback::Ableton))).expect("save");
+    apply(&mut rig, &mut watcher);
+    assert!(!rig.hub.connected());
+    let opens = rig.wire.borrow().opens;
+    std::fs::write(dir.join("choice.json"), "{not json").expect("write");
+    apply(&mut rig, &mut watcher);
+    assert!(!rig.hub.connected(), "an invalid file is ignored");
+    choice::save(&dir, None).expect("save");
+    apply(&mut rig, &mut watcher);
+    apply(&mut rig, &mut watcher);
+    assert!(rig.hub.connected());
+    assert_eq!(rig.wire.borrow().opens, opens + 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}

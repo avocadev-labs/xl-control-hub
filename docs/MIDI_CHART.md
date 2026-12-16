@@ -199,9 +199,12 @@ ABLETON LIVE, GENERIC MIDI. While the picker is open, no control reaches the ins
 ## Ableton Live
 
 The Hub sends LEDs off, display release `04 35 00`, DAW mode off `9F 0C 00`, then closes the
-`LCXL3 DAW` ports. Live's own Launch Control XL 3 script takes them over. Back: `xl-control-hub --pick auto`.
+`LCXL3 DAW` ports. Live's own Launch Control XL 3 script takes them over. Back: run `xl-control-hub --pick auto` in a
+terminal while the Hub runs; it writes `choice.json` and the running Hub reopens the device within
+a second. A remembered hand-back is applied at start before the ports are opened.
 
 ## Generic MIDI
 
 Same release as Ableton Live; the device is back in Standalone and sends its current Custom mode on
-the `LCXL3 MIDI` port for any app. Back: `xl-control-hub --pick auto`.
+the `LCXL3 MIDI` port for any app. Back: `xl-control-hub --pick auto`, as above. `--pick` also
+takes `drums`, `ableton`, `generic` or `prk4:<pid>-<instance>`.

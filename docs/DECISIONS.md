@@ -60,7 +60,11 @@
    LCXL3_PROTOCOL.md §2 and identity notes), so the Hub cannot keep any part of that port; the MIDI
    port carries only Custom-mode output and reports nothing in DAW mode (§1). Consequence: the Hub
    cannot see Mode while handed back. Returning needs `xl-control-hub --pick auto` now and the menu
-   bar (H10b) later. **Generic MIDI** = Standalone/Custom mode: DAW mode off returns the device to
+   bar (H10b) later: `--pick` only rewrites `choice.json` atomically (no `hub.lock`, so it runs
+   beside the Hub) and exits; the running Hub re-reads the file every second and applies a changed,
+   valid choice (invalid edits are ignored). A remembered hand-back is applied before the first
+   tick, so a restart never opens the DAW ports Live owns. The release of the press that selected
+   in the picker is swallowed too, so no unmatched `Released` reaches the instrument. **Generic MIDI** = Standalone/Custom mode: DAW mode off returns the device to
    Standalone, where the surface sends its Custom mode's messages on the `LCXL3 1 MIDI` port (PRG p5,
    p7) that any app opens; the Hub never opens that port. The Hub does not select a Custom mode slot
    (CC 30 `06`+ in Standalone is not verified), so the device stays on the last one used.

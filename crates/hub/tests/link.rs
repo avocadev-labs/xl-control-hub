@@ -420,3 +420,27 @@ fn every_protocol_event_between_request_and_reply_is_delivered_not_taken_as_the_
     server.join().expect("server");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn unknown_future_event_is_kept_as_an_event_not_taken_as_the_reply() {
+    let dir = temp_dir("future-event");
+    let path = dir.join(format!("{}.sock", key(1)));
+    let listener = UnixListener::bind(&path).expect("bind");
+    let hello =
+        json!({"type": "hello", "v": 1, "plugin": "PRK-4", "version": "t", "pid": 1, "instance": 1, "track": null});
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept");
+        write_frame(&mut stream, hello.to_string().as_bytes()).expect("hello");
+        let _ = read_frame(&mut stream);
+        for frame in [json!({"type": "future_thing"}), json!({"type": "value", "id": "tune_1", "value": 0.5})] {
+            write_frame(&mut stream, frame.to_string().as_bytes()).expect("frame");
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    });
+    let mut client = xl_control_hub::link::LinkClient::connect(&path).expect("connect");
+    let reply = client.request(&json!({"type": "get", "id": "tune_1"})).expect("get");
+    assert_eq!(reply["type"], "value", "{reply:?}");
+    assert_eq!(client.events().expect("events"), vec![json!({"type": "future_thing"})]);
+    server.join().expect("server");
+    let _ = std::fs::remove_dir_all(&dir);
+}

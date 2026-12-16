@@ -33,7 +33,7 @@ Hub ↔ PRK-4 plugin instance, DECISIONS #3 and #6. Design, limits and security 
 | `pattern` | `voice` (1..4), `track`: PRK-4 panel form {`len` 1..16, `dir` 0..3 FWD/BWD/PP/RND, `rate` 0..7 (`/8 /4 /2 /4/3 x1 x2 x3/2 x4`), `groove` 0..3 A/B/C/RND or 4 off, `shuffle` 0..15, `mute`, `solo`, `steps` [{`on`, `acc`, `prob`, `rat` 1..5, `cond` null or [a,b], `locks` null or {param: 0..1}, `swl`?} ×16]} | subscribed: one per voice after `routes` on subscribe, then for each voice whose row changes (any source); optional, H6a |
 | `playhead` | `pos`: [step 0..15 or -1 stopped ×4] | subscribed: after the `pattern`s on subscribe, then whenever a playhead moves (at most ~30 Hz); optional, H6a |
 
-Replies come in request order; `changed`/`preset` may arrive between them.
+Replies come in request order; any event may arrive between them.
 
 ## Hub → Plugin
 | type | fields |

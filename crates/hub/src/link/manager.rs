@@ -70,7 +70,7 @@ impl LinkManager {
         reply
     }
 
-    /// `changed`/`preset` events from the picked instance; a read error drops the connection.
+    /// Events (`changed`, `preset`, ...) from the picked instance; a read error drops the connection.
     pub fn events(&mut self) -> Vec<Value> {
         let Some(client) = self.client.as_mut() else {
             return Vec::new();

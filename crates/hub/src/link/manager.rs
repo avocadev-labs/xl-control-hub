@@ -18,6 +18,7 @@ pub struct LinkManager {
     instances: Vec<Instance>,
     picked: Option<String>,
     client: Option<LinkClient>,
+    generation: u64,
     next_scan: Option<Instant>,
     status: Vec<String>,
 }
@@ -25,7 +26,15 @@ pub struct LinkManager {
 impl LinkManager {
     /// Watches `dir` (see `link::socket_dir`).
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir, instances: Vec::new(), picked: None, client: None, next_scan: None, status: Vec::new() }
+        Self {
+            dir,
+            instances: Vec::new(),
+            picked: None,
+            client: None,
+            generation: 0,
+            next_scan: None,
+            status: Vec::new(),
+        }
     }
 
     /// Instances seen at the last scan, sorted by key.
@@ -41,6 +50,12 @@ impl LinkManager {
     /// The connection to the picked instance, when it is up.
     pub fn client(&mut self) -> Option<&mut LinkClient> {
         self.client.as_mut()
+    }
+
+    /// Counts successful connections (reconnects and picks), so a caller can tell a new connection
+    /// from the same one even when a pick swaps instances within one call.
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// Sends a request to the picked instance. Any error drops the connection (the stream may be
@@ -151,6 +166,7 @@ impl LinkManager {
         if let Ok(client) = LinkClient::connect(&path) {
             self.status.push(format!("link: connected {}", client.instance.label()));
             self.client = Some(client);
+            self.generation += 1;
         }
     }
 

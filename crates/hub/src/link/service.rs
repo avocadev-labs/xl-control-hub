@@ -113,7 +113,7 @@ impl Drop for LinkService {
 fn run(mut link: LinkManager, inbox: &Receiver<Command>, outbox: &Sender<LinkUpdate>) {
     let mut shown: Option<(Vec<Instance>, Option<String>)> = None;
     let mut last_tick: Option<Instant> = None;
-    let mut connected = false;
+    let mut seen_generation = 0;
     loop {
         let first = match inbox.recv_timeout(LINK_IDLE) {
             Ok(command) => Some(command),
@@ -131,10 +131,12 @@ fn run(mut link: LinkManager, inbox: &Receiver<Command>, outbox: &Sender<LinkUpd
             link.tick(now);
             last_tick = Some(now);
         }
-        if !connected && link.client().is_some() {
+        // A new generation means a new connection (a reconnect, or a pick that swapped instances
+        // without the client ever being absent between loops).
+        if link.client().is_some() && link.generation() != seen_generation {
+            seen_generation = link.generation();
             on_connect(&mut link, outbox);
         }
-        connected = link.client().is_some();
         for event in link.events() {
             let _ = outbox.send(LinkUpdate::Event(event));
         }

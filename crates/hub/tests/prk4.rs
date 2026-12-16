@@ -7,7 +7,7 @@ use std::time::Instant;
 use avocado_hal::{ControlId, InputEvent, Nav};
 use serde_json::json;
 use xl_control_hub::Profile;
-use xl_control_hub::config::PRK4_PENDING_SET;
+use xl_control_hub::config::{PRK4_MUTE_PENDING, PRK4_PENDING_SET};
 use xl_control_hub::prk4::mapping::{
     Takeover, Target, VOICE_COLOURS, VoiceButton, label, relative, step, target, voice_button,
 };
@@ -314,9 +314,9 @@ fn refused_or_unconfirmed_mute_reverts_to_the_reported_state() {
     assert!(!m.muted(2) && m.muted(1) && m.muted(3));
     let mut m = known([false; 4]);
     m.toggle_mute(3, now);
-    m.expire(now + PRK4_PENDING_SET / 2);
-    assert!(m.muted(3), "still waiting");
     m.expire(now + PRK4_PENDING_SET);
+    assert!(m.muted(3), "a slow echo is still awaited");
+    m.expire(now + PRK4_MUTE_PENDING);
     assert!(!m.muted(3), "never confirmed: reverted");
 }
 
@@ -373,6 +373,16 @@ fn reconnect_forgets_mutes_and_solo() {
         vec![json!({"type": "mute", "voice": 3, "on": false}), json!({"type": "mute", "voice": 4, "on": false})],
         "voice 1 stays muted (B's flag); A's saved all-off would have unmuted it"
     );
+}
+
+#[test]
+fn old_mutes_queued_before_reconnect_are_dropped() {
+    let (mut profile, bridge, now) = profile_with_params();
+    bridge.borrow_mut().push(json!({"type": "mutes", "on": [false, false, false, false]}));
+    bridge.borrow_mut().reconnected();
+    profile.tick(now);
+    profile.handle(0, &InputEvent::Pressed(btn(1, 1)));
+    assert!(bridge.borrow_mut().take_requests().is_empty(), "old connection's mutes ignored: still dark");
 }
 
 #[test]

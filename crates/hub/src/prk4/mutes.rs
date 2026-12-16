@@ -2,13 +2,13 @@
 //! event); SOLO is Hub-side: soloing a voice mutes the other three and remembers their earlier
 //! states, un-solo restores them, one solo at a time (another SOLO moves it), and a mute change
 //! from anywhere else while soloed ends solo without restoring, and so does a preset load. A
-//! request PRK-4 refuses or never confirms (within `PRK4_PENDING_SET`) reverts to the last
+//! request PRK-4 refuses or never confirms (within `PRK4_MUTE_PENDING`) reverts to the last
 //! reported state. No I/O, so it is unit tested.
 
 use std::time::Instant;
 
 use super::mapping::VOICES;
-use crate::config::PRK4_PENDING_SET;
+use crate::config::PRK4_MUTE_PENDING;
 
 /// Mute flags per voice.
 pub type Flags = [bool; VOICES];
@@ -80,10 +80,10 @@ impl MuteState {
         }
     }
 
-    /// Reverts requests PRK-4 has not confirmed within `PRK4_PENDING_SET` of `now`.
+    /// Reverts requests PRK-4 has not confirmed within `PRK4_MUTE_PENDING` of `now`.
     pub fn expire(&mut self, now: Instant) {
         for v in 0..VOICES {
-            if self.pending[v].is_some_and(|at| now.duration_since(at) >= PRK4_PENDING_SET) {
+            if self.pending[v].is_some_and(|at| now.duration_since(at) >= PRK4_MUTE_PENDING) {
                 self.refused(v);
             }
         }

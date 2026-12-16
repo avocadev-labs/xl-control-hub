@@ -33,3 +33,7 @@ pub const TRIG_FLASH: Duration = Duration::from_millis(120);
 /// How long a PRK-4 value the hub set stays pending: until then link values that differ from it are
 /// stale echoes (PRK-4 applies sets asynchronously) and are ignored; after it, PRK-4's value wins.
 pub const PRK4_PENDING_SET: Duration = Duration::from_millis(200);
+
+/// How long a MUTE/SOLO request waits for PRK-4's `mutes` echo before reverting. Longer than
+/// `PRK4_PENDING_SET`: a late but valid echo must not revert the LED and end solo.
+pub const PRK4_MUTE_PENDING: Duration = Duration::from_secs(1);

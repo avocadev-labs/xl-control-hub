@@ -70,9 +70,11 @@ impl LinkBridge {
     }
 
     /// A new connection (reconnect or another instance picked): state learned from the old one
-    /// is dropped before its frames are applied.
+    /// is dropped, and so are frames still queued from the old connection (updates arrive in order
+    /// on one channel, so everything queued before this belongs to the old one).
     pub fn reconnected(&mut self) {
         self.reconnected = true;
+        self.incoming.clear();
     }
 
     fn queue_set(&mut self, id: &str, value: f64) {

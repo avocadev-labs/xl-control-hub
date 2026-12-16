@@ -114,12 +114,17 @@ impl MuteState {
     /// MUTE all (MIXER SHIFT) at `now`: mutes all four if any is unmuted, else unmutes all. Like
     /// any mute change it ends solo without restoring.
     pub fn toggle_all(&mut self, now: Instant) -> Vec<MuteRequest> {
+        self.set_all(!self.all_muted(), now)
+    }
+
+    /// MUTE all / Unmute all (MASTER FX) at `now`: every voice muted (`on`) or unmuted. Like any
+    /// mute change it ends solo without restoring.
+    pub fn set_all(&mut self, on: bool, now: Instant) -> Vec<MuteRequest> {
         if !self.known() {
             return Vec::new();
         }
         self.solo = None;
-        let want = [!self.all_muted(); VOICES];
-        self.go(want, now)
+        self.go([on; VOICES], now)
     }
 
     /// SOLO clear (MIXER SHIFT) at `now`: ends solo and restores the earlier mutes; nothing

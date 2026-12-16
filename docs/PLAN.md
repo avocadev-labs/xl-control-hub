@@ -35,7 +35,7 @@ Run mode: auto
 - [x] H6b. SEQ page RECORD pads (mock-up tab "Proposed · RECORD"): column-pair hit/accent pads send `trig`
       and, while PRK-4 plays, write onto the playhead step (panel recordHit); row-1 turns lock the playing trig.
 - [x] H7. PERFORM page: temporary offsets layer + RESET (never written to the preset).
-- [ ] H8. MASTER FX page: BBD (time, feedback, rate, depth, dark, long), send, comp threshold/amount, volume.
+- [x] H8. MASTER FX page: BBD (time, feedback, rate, depth, dark, long), send, comp threshold/amount, volume.
 - [ ] H9. AVOCADO DRUMS profile over its existing TCP link; AVOCADO DRUMS stops opening the LCXL3 itself
       when the Hub is running (no two apps on one port).
 - [ ] H10. Ableton profile (hand the device back: DAW mode off, Hub releases the port), Generic MIDI

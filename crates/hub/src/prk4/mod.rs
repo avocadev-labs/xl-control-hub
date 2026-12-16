@@ -1,4 +1,4 @@
-//! `Prk4Profile`: the PRK-4 SOUND, MIXER, MOD, SEQ and PERFORM pages (docs/MIDI_CHART.md). All four voices at once, two columns
+//! `Prk4Profile`: the PRK-4 SOUND, MIXER, MOD, SEQ, PERFORM and MASTER FX pages (docs/MIDI_CHART.md). All four voices at once, two columns
 //! each. Values live in PRK-4 and come back over the link, so mouse, automation and preset changes
 //! update LEDs, OLED and fader takeover targets. The runner moves link traffic through a
 //! [`LinkBridge`]; the mapping math is in [`mapping`].
@@ -24,8 +24,9 @@ use serde_json::{Value, json};
 use crate::config::{OLED_OVERLAY_HOLD, PAGE_BANNER_HOLD, PRK4_PENDING_SET, TRIG_FLASH};
 use crate::profile::{Action, Profile};
 use mapping::{
-    LFO_COLOUR, PAGES, PERFORM, RouteControl, SEQ, Takeover, Target, VOICE_COLOURS, VOICES, VoiceButton, is_global,
-    label, relative, route_control, step, target, voice_button, voice_of,
+    LFO_COLOUR, MASTER_COLOUR, MasterButton, PAGES, PERFORM, RouteControl, SEQ, Takeover, Target, VOICE_COLOURS,
+    VOICES, VoiceButton, is_global, is_switch, label, master_button, relative, route_control, step, target,
+    voice_button, voice_of,
 };
 use mutes::{Flags, MuteState};
 use offsets::OffsetState;
@@ -350,6 +351,34 @@ impl Prk4Profile {
         }
     }
 
+    /// MASTER FX MUTE all / Unmute all. Ignored until PRK-4 reported its mutes.
+    fn on_master_button(&mut self, button: MasterButton) {
+        let (true, Some(now)) = (self.mutes.known(), self.now) else {
+            return;
+        };
+        let on = button == MasterButton::MuteAll;
+        let requests = self.mutes.set_all(on, now);
+        self.say(if on { "ALL MUTE ON" } else { "ALL MUTE OFF" }.to_owned());
+        let mut bridge = self.bridge.borrow_mut();
+        for (k, on) in requests {
+            bridge.requests.push(json!({"type": "mute", "voice": k + 1, "on": on}));
+        }
+    }
+
+    /// MASTER FX mute button LEDs: dark until PRK-4 reported mutes; MUTE all lit while all are
+    /// muted, Unmute lit while any is muted, dim otherwise.
+    fn master_button_led(&self, control: ControlId) -> Option<Option<Rgb>> {
+        let button = master_button(self.page, control)?;
+        if !self.mutes.known() {
+            return Some(None);
+        }
+        let lit = match button {
+            MasterButton::MuteAll => self.mutes.all_muted(),
+            MasterButton::UnmuteAll => (0..VOICES).any(|v| self.mutes.muted(v)),
+        };
+        Some(Some(if lit { MASTER_COLOUR } else { MASTER_COLOUR.scaled(MUTED_DIM) }))
+    }
+
     /// DEST or DEPTH moved `dir` steps on voice `voice` (DEST wraps on buttons, clamps on the
     /// encoder). Ignored until PRK-4 reported its routes (an older PRK-4 never does).
     fn on_route(&mut self, voice: usize, control: RouteControl, dir: i32, wrap: bool) {
@@ -505,8 +534,17 @@ impl Prk4Profile {
             self.on_route(voice, control, i32::from(delta.signum()), false);
             return;
         }
-        let Some(Target::Knob(id)) = target(self.page, event.id(), false) else {
-            return;
+        let id = match (target(self.page, event.id(), false), event) {
+            (Some(Target::Knob(id)), _) => id,
+            // Switch on an encoder (MASTER FX BBD dark/long): right = on, left = off.
+            (Some(Target::Step(id, _)), InputEvent::Relative { delta, .. }) if is_switch(&id) => {
+                if self.value(&id).is_some() && *delta != 0 {
+                    self.set(&id, if *delta > 0 { 1.0 } else { 0.0 });
+                    self.show(event.id(), &id);
+                }
+                return;
+            }
+            _ => return,
         };
         let Some(current) = self.value(&id) else {
             return;
@@ -532,6 +570,10 @@ impl Prk4Profile {
     fn on_press(&mut self, control: ControlId) {
         if let Some((voice, button)) = voice_button(self.page, control, self.shift) {
             self.on_voice_button(voice, button);
+            return;
+        }
+        if let Some(button) = master_button(self.page, control) {
+            self.on_master_button(button);
             return;
         }
         if let Some((voice, control)) = route_control(self.page, control) {
@@ -563,14 +605,26 @@ impl Prk4Profile {
         {
             return led;
         }
-        if let Some(led) = self.voice_button_led(control).or_else(|| self.route_led(control)) {
+        if let Some(led) = self
+            .voice_button_led(control)
+            .or_else(|| self.route_led(control))
+            .or_else(|| self.master_button_led(control))
+        {
             return led;
         }
         let target = target(self.page, control, self.shift)?;
         if is_global(target.param()) {
-            // LFO ON/SYNC lit when on, WAVE always lit.
-            let off = matches!(target.param(), "lfo_on" | "lfo_sync") && self.value(target.param())? < 0.5;
-            return Some(if off { LFO_COLOUR.scaled(MUTED_DIM) } else { LFO_COLOUR });
+            let param = target.param();
+            let colour = if param.starts_with("lfo_") { LFO_COLOUR } else { MASTER_COLOUR };
+            // Switches lit when on; LFO WAVE always lit; MASTER FX encoders brighter with the value.
+            #[allow(clippy::cast_possible_truncation)]
+            return Some(match control {
+                _ if is_switch(param) && self.value(param)? < 0.5 => colour.scaled(MUTED_DIM),
+                ControlId::Encoder { .. } if colour == MASTER_COLOUR && !is_switch(param) => {
+                    colour.scaled((0.15 + 0.85 * self.value(param)?) as f32)
+                }
+                _ => colour,
+            });
         }
         let voice = voice_of(control)?;
         let colour = VOICE_COLOURS[voice];

@@ -20,8 +20,77 @@ pub const MOD: usize = 2;
 pub const SEQ: usize = 3;
 /// Page index of PERFORM (temporary offsets, `perform`).
 pub const PERFORM: usize = 4;
+/// Page index of MASTER FX (global BBD, send, compressor, volume; not split per voice).
+pub const MASTER: usize = 5;
 /// Page names, by index.
-pub const PAGES: [&str; 5] = ["SOUND", "MIXER", "MOD", "SEQ", "PERFORM"];
+pub const PAGES: [&str; 6] = ["SOUND", "MIXER", "MOD", "SEQ", "PERFORM", "MASTER FX"];
+
+/// Colour of the MASTER FX page (approved mock-up).
+pub const MASTER_COLOUR: Rgb = Rgb(0x5b, 0xc8, 0xff);
+
+/// MASTER FX encoders, row 1 then row 2 (row 3 dark). `bbd_dark`/`bbd_long` are switches: turn
+/// right = on, left = off.
+const MASTER_ENCODERS: [[Option<&str>; 8]; 2] = [
+    [
+        Some("bbd_time"),
+        Some("bbd_feedback"),
+        Some("bbd_rate"),
+        Some("bbd_depth"),
+        Some("bbd_dark"),
+        Some("bbd_long"),
+        Some("master_send"),
+        Some("master_threshold"),
+    ],
+    [Some("master_amount"), Some("master_volume"), None, None, None, None, None, None],
+];
+
+/// MASTER FX faders 1-8 (`None` = dark).
+const MASTER_FADERS: [Option<&str>; 8] = [
+    Some("bbd_time"),
+    Some("bbd_feedback"),
+    Some("master_send"),
+    Some("master_threshold"),
+    Some("master_amount"),
+    None,
+    None,
+    Some("master_volume"),
+];
+
+/// Whether `param` is a two-position switch (encoder: right = on, left = off; button toggles).
+pub fn is_switch(param: &str) -> bool {
+    matches!(param, "lfo_on" | "lfo_sync" | "bbd_long" | "bbd_dark")
+}
+
+/// MASTER FX buttons that are not parameters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MasterButton {
+    /// Mute all four voices (ends solo).
+    MuteAll,
+    /// Unmute all four voices (ends solo).
+    UnmuteAll,
+}
+
+/// The MASTER FX mute button at `id` on `page`, if any (row 2, columns 1-2). Tap, Stop and Play
+/// are dark: PRK-4 has no link request for tempo or transport.
+pub fn master_button(page: usize, id: ControlId) -> Option<MasterButton> {
+    match (page, id) {
+        (MASTER, ControlId::Button { row: 1, col: 0 }) => Some(MasterButton::MuteAll),
+        (MASTER, ControlId::Button { row: 1, col: 1 }) => Some(MasterButton::UnmuteAll),
+        _ => None,
+    }
+}
+
+/// What `id` drives on MASTER FX.
+fn master_target(id: ControlId) -> Option<Target> {
+    let param = match id {
+        ControlId::Encoder { row, col } => (*MASTER_ENCODERS.get(usize::from(row))?.get(usize::from(col))?)?,
+        ControlId::Fader(col) => (*MASTER_FADERS.get(usize::from(col))?)?,
+        ControlId::Button { row: 0, col: 0 } => "bbd_long",
+        ControlId::Button { row: 0, col: 1 } => "bbd_dark",
+        _ => return None,
+    };
+    Some(if is_switch(param) { Target::Step(param.to_owned(), 1) } else { Target::Knob(param.to_owned()) })
+}
 
 /// Colour of the global LFO controls (MOD menu colour).
 pub const LFO_COLOUR: Rgb = Rgb(0xb0, 0x7c, 0xff);
@@ -145,9 +214,9 @@ pub fn route_control(page: usize, id: ControlId) -> Option<(usize, RouteControl)
     Some((voice, if side == 0 { RouteControl::Dest } else { RouteControl::Depth }))
 }
 
-/// Whether `param` is one of PRK-4's global LFO params (no voice).
+/// Whether `param` is one of PRK-4's global params (LFO, BBD, master; no voice).
 pub fn is_global(param: &str) -> bool {
-    param.starts_with("lfo_")
+    param.starts_with("lfo_") || param.starts_with("bbd_") || param.starts_with("master_")
 }
 
 /// What `id` drives on `page` with Shift held or not; `None` = not a parameter (MUTE, TRIG, SOLO
@@ -157,6 +226,9 @@ pub fn target(page: usize, id: ControlId, shift: bool) -> Option<Target> {
         // SEQ: faders 1-4 = voice levels; encoders and buttons are `seq_page`'s.
         let ControlId::Fader(col) = id else { return None };
         return (usize::from(col) < VOICES).then(|| Target::Knob(param_id("level", usize::from(col))));
+    }
+    if page == MASTER {
+        return master_target(id);
     }
     if page == PERFORM {
         // PERFORM: only SHIFT + row 2 A (VCF ▸) is a parameter; offsets are `perform`'s.
@@ -222,6 +294,16 @@ pub fn label(param: &str) -> &'static str {
         "lfo_on" => "LFO",
         "lfo_sync" => "LFO SYNC",
         "lfo_wave" => "LFO WAVE",
+        "bbd_time" => "BBD TIME",
+        "bbd_feedback" => "BBD FEEDBACK",
+        "bbd_rate" => "BBD RATE",
+        "bbd_depth" => "BBD DEPTH",
+        "bbd_dark" => "BBD DARK",
+        "bbd_long" => "BBD LONG",
+        "master_send" => "SEND",
+        "master_threshold" => "COMP THR",
+        "master_amount" => "COMP AMOUNT",
+        "master_volume" => "VOLUME",
         _ => "?",
     }
 }

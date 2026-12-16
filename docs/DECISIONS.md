@@ -70,3 +70,18 @@
    (CC 30 `06`+ in Standalone is not verified), so the device stays on the last one used.
    **Locks:** the Hub keeps `hub.lock` while handed back (it is still running), so AVOCADO DRUMS
    keeps off the controller while the user chose Live or Generic MIDI; quitting the Hub frees it.
+
+10. **Menu bar app architecture (2026-12-16, H10b).** `crates/app` is a Rust tao event loop
+    (Accessory policy + `LSUIElement`, no Dock icon) with a tray-icon status item and one wry
+    webview window; the UI is static HTML/JS compiled in (`ui/index.html`, CSP `default-src 'none'`,
+    navigation to http/https/file refused, no CDN fonts). The Hub session runs on its own thread
+    (`session::run`, shared with the CLI; its profiles hold `Rc`s so it is built there) and publishes
+    a `Snapshot` (~15 Hz: device, profile/page, choices, LEDs, OLED bitmap); the main thread pushes it
+    to the window every 100 ms and rebuilds the menu only when it changed. The window and menu send
+    JSON messages that `ipc::parse` validates (size cap, known types, choices through
+    `choice::parse_pick`) before they become `session::Command`s; a pick is saved to `choice.json`
+    exactly like an OLED pick. The app holds `hub.lock`, so app and CLI exclude each other. Quit (menu,
+    window or SIGTERM) clears `running`, joins the session thread (which hands the controller back),
+    then exits. Page tabs in the window are view-only (they do not move the device's page); LED colours
+    are displayed, not edited (the mock-up shows no editor). The controller labels come from
+    `prk4::view`, built from the same mapping functions the profile uses.

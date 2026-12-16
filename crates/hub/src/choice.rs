@@ -97,6 +97,26 @@ pub fn serialize(choice: Option<&Target>) -> String {
     value.to_string()
 }
 
+/// The `--pick` argument (and app menu id) for `choice`, the inverse of [`parse_pick`].
+pub fn pick_arg(choice: Option<&Target>) -> String {
+    match choice {
+        None => "auto".into(),
+        Some(Target::Prk4(key)) => format!("prk4:{key}"),
+        Some(Target::Drums) => "drums".into(),
+        Some(Target::Handback(Handback::Ableton)) => "ableton".into(),
+        Some(Target::Handback(Handback::Generic)) => "generic".into(),
+    }
+}
+
+/// Deletes the remembered choice (restore defaults); a missing file is not an error.
+pub fn clear(dir: &Path) -> Result<(), String> {
+    let path = dir.join(CHOICE_FILE);
+    match std::fs::remove_file(&path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{}: {e}", path.display())),
+        _ => Ok(()),
+    }
+}
+
 /// A link key as the link names sockets: `<digits>-<digits>`, short.
 fn valid_key(key: &str) -> bool {
     let mut parts = key.split('-');

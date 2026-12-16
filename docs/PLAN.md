@@ -42,7 +42,7 @@ Run mode: auto
 - [x] H10a. Instrument picker on the OLED (Mode button; PRK-4 instances, AVOCADO DRUMS, Ableton Live,
       Generic MIDI), remembered in `choice.json`; Ableton and Generic MIDI hand the device back and close
       the DAW ports (DECISIONS #9). Return from a hand-back: `--pick auto` until H10b.
-- [ ] H10b. Menu bar window (status, instances, instrument choice incl. taking the device back from Live,
+- [x] H10b. Menu bar window (status, instances, instrument choice incl. taking the device back from Live,
       mapping view, LED colours, diagnostics, restore defaults).
 - [ ] H10c. Profile import/export.
 

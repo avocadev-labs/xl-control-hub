@@ -11,6 +11,7 @@ pub mod perform;
 pub mod routes;
 pub mod seq;
 pub mod seq_page;
+pub mod view;
 
 use std::cell::RefCell;
 use std::collections::HashMap;

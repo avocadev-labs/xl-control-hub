@@ -36,6 +36,11 @@ impl ProfileManager {
         self.profiles[self.active].name()
     }
 
+    /// Page names of the active profile.
+    pub fn page_names(&self) -> &[&'static str] {
+        self.profiles[self.active].pages()
+    }
+
     /// Makes profile `index` active, back on the page it was last on. False if out of range.
     pub fn switch_to(&mut self, index: usize) -> bool {
         let ok = index < self.profiles.len();

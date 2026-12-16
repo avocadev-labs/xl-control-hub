@@ -76,6 +76,20 @@ pub enum Setting {
     PlayMode,
 }
 
+impl Setting {
+    /// Upper-case name, as the window labels the encoder.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Len => "LEN",
+            Self::Shuffle => "SHUFFLE",
+            Self::Groove => "GROOVE",
+            Self::Divide => "DIVIDE",
+            Self::Multiply => "MULTIPLY",
+            Self::PlayMode => "PLAY MODE",
+        }
+    }
+}
+
 /// Row-2 settings by encoder column.
 pub const SETTINGS: [Setting; 6] =
     [Setting::Len, Setting::Shuffle, Setting::Groove, Setting::Divide, Setting::Multiply, Setting::PlayMode];

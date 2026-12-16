@@ -230,7 +230,7 @@ fn dialog_worker_exports_imports_and_refuses() {
     assert_eq!(out, Outcome::Import { path: path.clone(), settings: current });
     std::fs::write(&path, "{\"format\":\"x\"}").unwrap();
     let out = run(Some(path), |w, tx| w.import(move |o| tx.send(o).unwrap()));
-    assert!(matches!(out, Outcome::Failed(e) if e.starts_with("import refused")));
+    assert!(matches!(out, Outcome::ImportFailed(e) if e.starts_with("import refused")));
     assert_eq!(run(None, |w, tx| w.import(move |o| tx.send(o).unwrap())), Outcome::Cancelled);
 }
 
@@ -244,4 +244,27 @@ fn import_gate_applies_only_a_held_import_once() {
     gate.hold(Settings { choice: None });
     gate.cancel();
     assert_eq!(gate.confirm(), None);
+}
+
+/// Panels that panic: the worker must free itself and report a failure, not lock the dialogs.
+struct PanickingDialogs;
+
+impl FileDialogs for PanickingDialogs {
+    fn save_path(&self) -> Option<PathBuf> {
+        panic!("panel crashed")
+    }
+    fn open_path(&self) -> Option<PathBuf> {
+        panic!("panel crashed")
+    }
+}
+
+#[test]
+fn dialog_worker_survives_a_panicking_panel() {
+    let worker = DialogWorker::new(Arc::new(PanickingDialogs));
+    let (tx, rx) = mpsc::channel();
+    assert!(worker.export(Settings { choice: None }, move |o| tx.send(o).unwrap()));
+    assert!(matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Outcome::ExportFailed(_)));
+    let (tx, rx) = mpsc::channel();
+    assert!(worker.import(move |o| tx.send(o).unwrap()), "busy flag must be cleared");
+    assert!(matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Outcome::ImportFailed(_)));
 }

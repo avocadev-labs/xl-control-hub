@@ -46,8 +46,10 @@ pub enum Outcome {
     Exported(PathBuf),
     /// A valid import file, not applied yet.
     Import { path: PathBuf, settings: Settings },
-    /// Reading, validating or writing failed.
-    Failed(String),
+    /// Writing the export file failed.
+    ExportFailed(String),
+    /// Reading or validating the import file failed.
+    ImportFailed(String),
 }
 
 /// Runs one dialog at a time on its own thread; a second request while one is open is ignored.
@@ -69,21 +71,23 @@ impl DialogWorker {
                 None => Outcome::Cancelled,
                 Some(path) => match settings::write_file(&path, &current) {
                     Ok(()) => Outcome::Exported(path),
-                    Err(e) => Outcome::Failed(e),
+                    Err(e) => Outcome::ExportFailed(e),
                 },
             },
+            Outcome::ExportFailed,
             done,
         )
     }
 
     /// Asks which file to import, then reads and validates it. False if a dialog is already open.
     pub fn import(&self, done: impl FnOnce(Outcome) + Send + 'static) -> bool {
-        self.spawn(|d| d.open_path().map_or(Outcome::Cancelled, |path| read(&path)), done)
+        self.spawn(|d| d.open_path().map_or(Outcome::Cancelled, |path| read(&path)), Outcome::ImportFailed, done)
     }
 
     fn spawn(
         &self,
         job: impl FnOnce(&dyn FileDialogs) -> Outcome + Send + 'static,
+        failed: fn(String) -> Outcome,
         done: impl FnOnce(Outcome) + Send + 'static,
     ) -> bool {
         if self.busy.swap(true, Ordering::SeqCst) {
@@ -91,9 +95,9 @@ impl DialogWorker {
         }
         let (dialogs, busy) = (Arc::clone(&self.dialogs), Arc::clone(&self.busy));
         let spawned = std::thread::Builder::new().name("hub-settings-dialog".into()).spawn(move || {
+            let mut guard = Finish { busy, failed, done: Some(done) };
             let outcome = job(dialogs.as_ref());
-            busy.store(false, Ordering::SeqCst);
-            done(outcome);
+            guard.finish(outcome);
         });
         if let Err(e) = spawned {
             self.busy.store(false, Ordering::SeqCst);
@@ -104,10 +108,35 @@ impl DialogWorker {
     }
 }
 
+/// Frees the worker and reports exactly once, even if the job panicked: without it a panic would
+/// leave `busy` set (every later dialog ignored until restart) and the window waiting forever.
+struct Finish<F: FnOnce(Outcome)> {
+    busy: Arc<AtomicBool>,
+    failed: fn(String) -> Outcome,
+    done: Option<F>,
+}
+
+impl<F: FnOnce(Outcome)> Finish<F> {
+    fn finish(&mut self, outcome: Outcome) {
+        self.busy.store(false, Ordering::SeqCst);
+        if let Some(done) = self.done.take() {
+            done(outcome);
+        }
+    }
+}
+
+impl<F: FnOnce(Outcome)> Drop for Finish<F> {
+    fn drop(&mut self) {
+        if self.done.is_some() {
+            self.finish((self.failed)("the file dialog stopped unexpectedly".into()));
+        }
+    }
+}
+
 fn read(path: &Path) -> Outcome {
     match settings::read_file(path) {
         Ok(settings) => Outcome::Import { path: path.to_owned(), settings },
-        Err(e) => Outcome::Failed(format!("import refused: {e}")),
+        Err(e) => Outcome::ImportFailed(format!("import refused: {e}")),
     }
 }
 

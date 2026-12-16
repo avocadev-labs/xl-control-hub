@@ -92,9 +92,9 @@
     no user mapping file exists), so no other fields were invented. Format (`settings.rs`):
     `{"format":"xl-control-hub-settings","schema":1,"app_version":"…","choice":"<--pick arg>"}`.
     Import is strict: at most 4096 bytes (the reader stops past that), a JSON object with only those
-    keys, the right `format`, `schema` exactly 1 (a newer schema is refused, not half-read),
+    keys, none repeated (a duplicate key is refused, not last-wins), a regular file (FIFOs and devices are refused before opening), the right `format`, `schema` exactly 1 (a newer schema is refused, not half-read),
     `app_version` informational (≤32 chars), the choice through `choice::parse_pick`. A later
-    setting adds a key and bumps `schema`. Apply = `choice::save` (tmp + rename), so a running Hub
+    setting adds a key and bumps `schema`. Export writes a pid-suffixed tmp file and renames it over the target. Apply = `choice::save` (tmp + rename), so a running Hub
     picks it up through `ChoiceWatcher`; in the app the import goes through `Command::Pick` (same
     save). CLI `--export <path>` / `--import <path>` need no `hub.lock` (like `--pick`); `--import`
     prints the changes and applies. Window: Export/Import buttons in the Settings file panel; the

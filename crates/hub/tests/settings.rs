@@ -53,7 +53,7 @@ fn validation_refuses_bad_files() {
         ("bad key", file("prk4:12-x"), "unknown choice"),
         ("missing choice", r#"{"format":"xl-control-hub-settings","schema":1,"app_version":"1"}"#.into(), "choice"),
         ("long version", file("auto").replace("0.1.0", &"9".repeat(33)), "too long"),
-        ("not object", "[1]".into(), "not a JSON object"),
+        ("not object", "[1]".into(), "not JSON"),
         ("not json", "{".into(), "not JSON"),
         ("oversize", format!("{}{}", file("auto"), " ".repeat(MAX_FILE as usize)), "too large"),
     ];
@@ -113,4 +113,32 @@ fn cli_import_refuses_an_invalid_file_and_changes_nothing() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("schema 9"));
     assert!(!home.join("Library/Application Support/XLControlHub/choice.json").exists());
     assert_eq!(cli(&home, &["--import"]).status.code(), Some(2));
+}
+
+#[test]
+fn duplicate_keys_are_refused() {
+    let text =
+        r#"{"format":"xl-control-hub-settings","schema":1,"app_version":"0.1.0","choice":"auto","choice":"drums"}"#;
+    assert!(settings::parse(text).unwrap_err().contains("duplicate key \"choice\""));
+}
+
+#[test]
+fn read_file_refuses_directories_and_devices() {
+    let dir = temp_dir("not-regular");
+    assert!(settings::read_file(&dir).unwrap_err().contains("not a regular file"));
+    assert!(settings::read_file(Path::new("/dev/null")).unwrap_err().contains("not a regular file"));
+}
+
+#[test]
+fn write_file_round_trips_replaces_and_leaves_no_tmp() {
+    let dir = temp_dir("write");
+    let path = dir.join("out.json");
+    std::fs::write(&path, "old").unwrap();
+    let s = Settings { choice: Some(Target::Drums) };
+    settings::write_file(&path, &s).unwrap();
+    assert_eq!(settings::read_file(&path), Ok(s));
+    let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names, vec![std::ffi::OsString::from("out.json")]);
+    let missing = dir.join("no-such-folder").join("out.json");
+    assert!(settings::write_file(&missing, &Settings { choice: None }).is_err());
 }

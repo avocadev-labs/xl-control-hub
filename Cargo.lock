@@ -3336,6 +3336,7 @@ dependencies = [
  "ctrlc",
  "midir",
  "nix",
+ "serde",
  "serde_json",
 ]
 

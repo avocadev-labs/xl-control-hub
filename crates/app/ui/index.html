@@ -235,7 +235,7 @@ function renderDiag() {
 function renderImport() {
   const box = $('import'); box.replaceChildren(); const i = ui.import;
   if (!i) return;
-  if (i.error) { box.append(el('div', 'log', 'Import failed: ' + i.error)); return; }
+  if (i.error) { box.append(el('div', 'log', (i.operation || 'Import') + ' failed: ' + i.error)); return; }
   box.append(el('div', '', 'Import ' + i.path + ' changes:'));
   i.changes.forEach(c => box.append(el('div', '', '· ' + c)));
   const row = el('div', 'row');

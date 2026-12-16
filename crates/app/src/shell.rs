@@ -191,10 +191,8 @@ impl Shell {
         match outcome {
             Outcome::Cancelled => {}
             Outcome::Exported(path) => self.status(&format!("settings exported to {}", path.display())),
-            Outcome::Failed(e) => {
-                self.error(&e);
-                self.show_import(&serde_json::json!({"error": e}));
-            }
+            Outcome::ExportFailed(e) => self.dialog_failed("Export", &e),
+            Outcome::ImportFailed(e) => self.dialog_failed("Import", &e),
             Outcome::Import { path, settings: new } => {
                 let changes = settings::changes(&settings::current(&self.dir), &new);
                 if changes.is_empty() {
@@ -205,6 +203,11 @@ impl Shell {
                 self.show_import(&serde_json::json!({"path": path.display().to_string(), "changes": changes}));
             }
         }
+    }
+
+    fn dialog_failed(&self, operation: &str, error: &str) {
+        self.error(error);
+        self.show_import(&serde_json::json!({"error": error, "operation": operation}));
     }
 
     /// Shows an import preview or error in the window (if it is open).

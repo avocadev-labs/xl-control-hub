@@ -23,9 +23,10 @@ pub enum Entry {
     Command { id: &'static str, label: &'static str },
 }
 
-/// The menu for `snapshot` (`None` before the session started).
-pub fn entries(snapshot: Option<&Value>) -> Vec<Entry> {
-    let mut entries = vec![Entry::Info(device_line(snapshot))];
+/// The menu for `snapshot` (`None` before the session started); `stopped` = why the session ended.
+pub fn entries(snapshot: Option<&Value>, stopped: Option<&str>) -> Vec<Entry> {
+    let first = stopped.map_or_else(|| device_line(snapshot), |reason| format!("Hub stopped: {reason}"));
+    let mut entries = vec![Entry::Info(first)];
     if let Some(snapshot) = snapshot {
         let current = snapshot.get("choice").and_then(Value::as_str).unwrap_or("auto");
         entries.push(Entry::Separator);

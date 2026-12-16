@@ -1,13 +1,17 @@
 //! The app's boundary and view models: IPC validation, the status item menu, the mapping JSON and
 //! the shared state the window reads.
 
+use std::time::{Duration, Instant};
+
 use serde_json::json;
+use tao::event::{Event, StartCause};
 use xl_control_hub::choice::{Handback, Target};
 use xl_control_hub::config::SNAPSHOT_LOG_LINES;
-use xl_control_hub_app::hub_thread::Shared;
-use xl_control_hub_app::ipc::{self, MAX_MESSAGE, Request};
+use xl_control_hub_app::hub_thread::{self, Shared};
+use xl_control_hub_app::ipc::{self, MAX_MESSAGE, RESTORE_CONFIRM_WINDOW, Request, RestoreGate};
 use xl_control_hub_app::menu::{self, Entry};
-use xl_control_hub_app::view::mapping_json;
+use xl_control_hub_app::quit;
+use xl_control_hub_app::view::{REPUSH, UpdateFilter, mapping_json};
 
 #[test]
 fn ipc_accepts_valid_messages() {
@@ -20,7 +24,8 @@ fn ipc_accepts_valid_messages() {
         ipc::parse(r#"{"type":"pick","choice":"ableton"}"#),
         Ok(Request::Pick(Some(Target::Handback(Handback::Ableton))))
     );
-    assert_eq!(ipc::parse(r#"{"type":"restoreDefaults"}"#), Ok(Request::RestoreDefaults));
+    assert_eq!(ipc::parse(r#"{"type":"restoreDefaultsRequest"}"#), Ok(Request::RestoreDefaultsRequest));
+    assert_eq!(ipc::parse(r#"{"type":"restoreDefaults","confirm":true}"#), Ok(Request::RestoreDefaults));
     assert_eq!(ipc::parse(r#"{"type":"hide"}"#), Ok(Request::Hide));
     assert_eq!(ipc::parse(r#"{"type":"quit"}"#), Ok(Request::Quit));
 }
@@ -37,6 +42,8 @@ fn ipc_rejects_anything_else() {
         r#"{"type":"pick","choice":"prk4:12"}"#,
         r#"{"type":"pick","choice":7}"#,
         r#"{"type":"eval","code":"x"}"#,
+        r#"{"type":"restoreDefaults"}"#,
+        r#"{"type":"restoreDefaults","confirm":false}"#,
     ] {
         assert!(ipc::parse(bad).is_err(), "accepted {bad:?}");
     }
@@ -50,7 +57,7 @@ fn menu_lists_choices_with_the_current_one_checked() {
         "connected": true, "handedBack": null, "profile": "PRK-4", "choice": "drums",
         "choices": [{"id": "auto", "label": "Automatic"}, {"id": "drums", "label": "AVOCADO DRUMS"}, {"bad": 1}],
     });
-    let entries = menu::entries(Some(&snapshot));
+    let entries = menu::entries(Some(&snapshot), None);
     assert_eq!(entries[0], Entry::Info("Launch Control XL 3: connected · PRK-4".into()));
     let picks: Vec<_> = entries
         .iter()
@@ -61,7 +68,7 @@ fn menu_lists_choices_with_the_current_one_checked() {
         .collect();
     assert_eq!(picks, vec![("pick:auto", false), ("pick:drums", true)]);
     assert!(entries.contains(&Entry::Command { id: menu::QUIT, label: "Quit" }));
-    assert_eq!(menu::entries(None)[0], Entry::Info("Launch Control XL 3: starting…".into()));
+    assert_eq!(menu::entries(None, None)[0], Entry::Info("Launch Control XL 3: starting…".into()));
     let handed = json!({"connected": false, "handedBack": "ABLETON LIVE", "profile": "Echo"});
     assert_eq!(menu::device_line(Some(&handed)), "Launch Control XL 3: handed back to ABLETON LIVE");
 }
@@ -98,4 +105,81 @@ fn shared_state_keeps_recent_lines_and_the_latest_snapshot() {
     assert_eq!(window["log"].as_array().unwrap().len(), SNAPSHOT_LOG_LINES);
     assert_eq!(window["errors"], json!(["boom"]));
     assert_eq!(window["snapshot"]["connected"], true);
+}
+
+#[test]
+fn restore_defaults_needs_a_recent_request() {
+    let now = Instant::now();
+    let mut gate = RestoreGate::default();
+    assert!(!gate.confirm(now), "no request yet");
+    gate.request(now);
+    assert!(gate.confirm(now + Duration::from_secs(5)));
+    assert!(!gate.confirm(now + Duration::from_secs(6)), "a request is used up");
+    gate.request(now);
+    assert!(!gate.confirm(now + RESTORE_CONFIRM_WINDOW + Duration::from_secs(1)), "too late");
+}
+
+#[test]
+fn navigation_stays_on_the_inline_page() {
+    assert!(ipc::navigation_allowed("about:blank"));
+    assert!(ipc::navigation_allowed("about:blank#voices"));
+    for url in [
+        "https://example.com",
+        "http://localhost",
+        "file:///etc/passwd",
+        "data:text/html,x",
+        "javascript:alert(1)",
+        "about:blankx",
+        "",
+    ] {
+        assert!(!ipc::navigation_allowed(url), "{url}");
+    }
+}
+
+#[test]
+fn unchanged_window_updates_are_skipped_but_repushed_after_a_while() {
+    let now = Instant::now();
+    let mut filter = UpdateFilter::default();
+    assert!(filter.should_push("a", now));
+    assert!(!filter.should_push("a", now + Duration::from_millis(100)));
+    assert!(filter.should_push("b", now + Duration::from_millis(200)));
+    assert!(filter.should_push("b", now + Duration::from_millis(200) + REPUSH));
+    filter.reset();
+    assert!(filter.should_push("b", now + Duration::from_millis(300) + REPUSH));
+}
+
+#[test]
+fn a_stopped_session_shows_in_the_menu_and_window() {
+    let mut shared = Shared::default();
+    assert_eq!(shared.window_json()["stopped"], serde_json::Value::Null);
+    shared.stop("boom");
+    assert_eq!(shared.stopped(), Some("boom"));
+    assert_eq!(shared.window_json()["stopped"], "boom");
+    assert_eq!(menu::entries(None, shared.stopped())[0], Entry::Info("Hub stopped: boom".into()));
+}
+
+#[test]
+fn panic_reasons_are_readable() {
+    let payload = std::panic::catch_unwind(|| panic!("bad {}", 1)).unwrap_err();
+    assert_eq!(hub_thread::panic_reason(payload.as_ref()), "bad 1");
+    let payload = std::panic::catch_unwind(|| std::panic::panic_any(7_u8)).unwrap_err();
+    assert_eq!(hub_thread::panic_reason(payload.as_ref()), "the session panicked");
+}
+
+#[test]
+fn session_join_is_bounded() {
+    let quick = std::thread::spawn(|| 3);
+    assert_eq!(hub_thread::join_within(quick, Duration::from_secs(3)).map(Result::ok), Some(Some(3)));
+    let slow = std::thread::spawn(|| std::thread::sleep(Duration::from_secs(2)));
+    let start = Instant::now();
+    assert!(hub_thread::join_within(slow, Duration::from_millis(50)).is_none());
+    assert!(start.elapsed() < Duration::from_secs(1));
+}
+
+#[test]
+fn every_quit_path_shuts_down() {
+    let init: Event<'_, ()> = Event::NewEvents(StartCause::Init);
+    assert!(!quit::must_shut_down(&init, true));
+    assert!(quit::must_shut_down(&init, false), "menu, window and SIGTERM clear running");
+    assert!(quit::must_shut_down(&Event::<()>::LoopDestroyed, true), "NSApplication terminate");
 }

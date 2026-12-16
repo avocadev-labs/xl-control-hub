@@ -18,14 +18,17 @@ use xl_control_hub::choice;
 use xl_control_hub::lock::HubLock;
 use xl_control_hub::session::Command;
 use xl_control_hub_app::hub_thread::{self, HubThread};
-use xl_control_hub_app::ipc::{self, Request};
+use xl_control_hub_app::ipc::{self, Request, RestoreGate};
 use xl_control_hub_app::menu::{self, Entry};
-use xl_control_hub_app::view::mapping_json;
+use xl_control_hub_app::quit;
+use xl_control_hub_app::view::{UpdateFilter, mapping_json};
 
 /// How often the menu and window are refreshed from the session.
 const REFRESH: Duration = Duration::from_millis(100);
 const INDEX: &str = include_str!("../ui/index.html");
 const WINDOW_SIZE: LogicalSize<f64> = LogicalSize::new(1240.0, 900.0);
+/// How long Quit waits for the session to hand the controller back before exiting anyway.
+const SHUTDOWN_WAIT: Duration = Duration::from_secs(3);
 
 enum UserEvent {
     Ipc(String),
@@ -44,15 +47,16 @@ pub fn run(hub: HubThread, running: Arc<AtomicBool>, lock: HubLock) -> ! {
     let mut shell = Shell { hub: Some(hub), running, proxy: Some(proxy), lock: Some(lock), ..Shell::default() };
     event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::WaitUntil(Instant::now() + REFRESH);
-        match event {
+        match &event {
             Event::NewEvents(StartCause::Init) => shell.start(),
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => shell.refresh(),
-            Event::UserEvent(UserEvent::Ipc(body)) => shell.ipc(&body),
+            Event::UserEvent(UserEvent::Ipc(body)) => shell.ipc(body),
             Event::UserEvent(UserEvent::Menu(event)) => shell.menu_click(event.id.0.as_str(), target),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => shell.hide(),
             _ => {}
         }
-        if !shell.running.load(Ordering::SeqCst) {
+        // `LoopDestroyed` is NSApplication terminate (Cmd-Q, logout, AppleEvent quit): see `quit`.
+        if quit::must_shut_down(&event, shell.running.load(Ordering::SeqCst)) {
             shell.shutdown();
             *control_flow = ControlFlow::Exit;
         }
@@ -68,11 +72,13 @@ struct Shell {
     tray: Option<TrayIcon>,
     menu: Vec<Entry>,
     window: Option<(Window, WebView)>,
+    pushed: UpdateFilter,
+    restore: RestoreGate,
 }
 
 impl Shell {
     fn start(&mut self) {
-        self.menu = menu::entries(None);
+        self.menu = menu::entries(None, None);
         match TrayIconBuilder::new()
             .with_icon(tray_icon())
             .with_icon_as_template(true)
@@ -89,8 +95,12 @@ impl Shell {
     fn refresh(&mut self) {
         let Some(hub) = self.hub.as_ref() else { return };
         let (entries, update) = {
-            let shared = hub_thread::lock(&hub.shared);
-            (menu::entries(shared.snapshot()), shared.window_json())
+            let mut shared = hub_thread::lock(&hub.shared);
+            // Backstop: the session only ends on its own when `running` clears.
+            if hub.handle.is_finished() && shared.stopped().is_none() && self.running.load(Ordering::SeqCst) {
+                shared.stop("the session thread ended");
+            }
+            (menu::entries(shared.snapshot(), shared.stopped()), shared.window_json())
         };
         if entries != self.menu {
             if let Some(tray) = self.tray.as_ref() {
@@ -98,11 +108,13 @@ impl Shell {
             }
             self.menu = entries;
         }
-        if let Some((window, webview)) = self.window.as_ref().filter(|(w, _)| w.is_visible()) {
-            let _ = window;
-            if let Err(e) = webview.evaluate_script(&format!("window.hubUpdate && window.hubUpdate({update})")) {
-                self.error(&format!("window update failed: {e}"));
-            }
+        let Some((_, webview)) = self.window.as_ref().filter(|(w, _)| w.is_visible()) else { return };
+        let script = format!("window.hubUpdate && window.hubUpdate({update})");
+        if !self.pushed.should_push(&script, Instant::now()) {
+            return;
+        }
+        if let Err(e) = webview.evaluate_script(&script) {
+            self.error(&format!("window update failed: {e}"));
         }
     }
 
@@ -121,7 +133,9 @@ impl Shell {
     fn ipc(&mut self, body: &str) {
         match ipc::parse(body) {
             Ok(Request::Pick(pick)) => self.send(Command::Pick(pick)),
-            Ok(Request::RestoreDefaults) => self.send(Command::RestoreDefaults),
+            Ok(Request::RestoreDefaultsRequest) => self.restore.request(Instant::now()),
+            Ok(Request::RestoreDefaults) if self.restore.confirm(Instant::now()) => self.send(Command::RestoreDefaults),
+            Ok(Request::RestoreDefaults) => self.error("restore defaults rejected: not requested first"),
             Ok(Request::Hide) => self.hide(),
             Ok(Request::Quit) => self.running.store(false, Ordering::SeqCst),
             Err(e) => self.error(&format!("window message rejected: {e}")),
@@ -139,6 +153,7 @@ impl Shell {
             window.set_visible(true);
             window.set_focus();
         }
+        self.pushed.reset();
         self.refresh();
     }
 
@@ -157,8 +172,8 @@ impl Shell {
                     let _ = proxy.send_event(UserEvent::Ipc(request.body().clone()));
                 }
             })
-            // The UI is local and static: never navigate to the network or the file system.
-            .with_navigation_handler(|url| !["http:", "https:", "file:"].iter().any(|s| url.starts_with(s)))
+            // The UI is local and static: it never leaves its own page.
+            .with_navigation_handler(|url| ipc::navigation_allowed(&url))
             .build(&window)
             .map_err(|e| e.to_string())?;
         Ok((window, webview))
@@ -185,13 +200,16 @@ impl Shell {
         }
     }
 
-    /// Quit: the session hands the controller back, then the lock is released.
+    /// Quit: the session hands the controller back (waiting at most `SHUTDOWN_WAIT`), then the lock
+    /// is released. Safe to call twice (Quit sets `Exit`, then tao still sends `LoopDestroyed`).
     fn shutdown(&mut self) {
         self.running.store(false, Ordering::SeqCst);
-        if let Some(hub) = self.hub.take()
-            && hub.handle.join().is_err()
-        {
-            eprintln!("xl-control-hub-app: the hub session panicked");
+        if let Some(hub) = self.hub.take() {
+            match hub_thread::join_within(hub.handle, SHUTDOWN_WAIT) {
+                Some(Ok(())) => {}
+                Some(Err(_)) => eprintln!("xl-control-hub-app: the hub session panicked"),
+                None => eprintln!("xl-control-hub-app: the hub session did not stop within {SHUTDOWN_WAIT:?}; exiting"),
+            }
         }
         self.window = None;
         self.tray = None;

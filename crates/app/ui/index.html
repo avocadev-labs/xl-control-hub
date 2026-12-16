@@ -108,6 +108,8 @@ function livePage() { const s = snapshot(); return s && s.prk4 && s.connected ? 
 function renderStatus() {
   const s = snapshot();
   const dev = $('device');
+  const stopped = ui.data && ui.data.stopped;
+  if (stopped) { dev.textContent = 'Hub stopped: ' + stopped; dev.className = 'pill off'; return; }
   if (!s) { dev.textContent = 'Launch Control XL 3: starting…'; dev.className = 'pill warn'; return; }
   if (s.handedBack) { dev.textContent = 'Launch Control XL 3: handed back to ' + s.handedBack; dev.className = 'pill warn'; }
   else if (s.connected) { dev.textContent = 'Launch Control XL 3 ● connected'; dev.className = 'pill ok'; }
@@ -221,9 +223,9 @@ function renderDiag() {
   $('log').textContent = d ? d.log.slice().reverse().join('\n') : '';
   const r = $('restore'); r.replaceChildren();
   if (!ui.confirm) {
-    const b = el('button', 'danger', 'Restore defaults…'); b.onclick = () => { ui.confirm = true; renderDiag(); }; r.append(b);
+    const b = el('button', 'danger', 'Restore defaults…'); b.onclick = () => { ui.confirm = true; send({type: 'restoreDefaultsRequest'}); renderDiag(); }; r.append(b);
   } else {
-    const yes = el('button', 'danger', 'Yes, restore'); yes.onclick = () => { ui.confirm = false; send({type: 'restoreDefaults'}); renderDiag(); };
+    const yes = el('button', 'danger', 'Yes, restore'); yes.onclick = () => { ui.confirm = false; send({type: 'restoreDefaults', confirm: true}); renderDiag(); };
     const no = el('button', 'plain', 'Cancel'); no.onclick = () => { ui.confirm = false; renderDiag(); };
     r.append(yes, no);
   }

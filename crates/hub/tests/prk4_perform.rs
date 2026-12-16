@@ -158,3 +158,55 @@ fn external_offsets_are_shown() {
     profile.tick(now);
     assert!(profile.leds(PERFORM).contains(&(btn(1, 7), VOICE_COLOURS[3])), "V4 RESET lit");
 }
+
+fn offsets_with(voice: usize, param: usize, value: f64) -> Value {
+    let mut values = zeros();
+    values[voice][param] = json!(value);
+    json!({"type": "offsets", "values": values})
+}
+
+#[test]
+fn stale_echo_mid_fader_sweep_keeps_takeover() {
+    let (mut profile, bridge, now) = known();
+    for pos in [0.5, 0.6, 0.7] {
+        profile.handle(PERFORM, &fader(0, pos));
+    }
+    bridge.borrow_mut().take_requests();
+    // PRK-4 echoes the 0.6 position (unit 51) after we already asked for 0.7.
+    bridge.borrow_mut().push(offsets_with(0, 0, f64::from(perform::from_fader(0.6)) / 256.0));
+    profile.tick(now);
+    profile.handle(PERFORM, &fader(0, 0.75));
+    assert_eq!(
+        bridge.borrow_mut().take_requests(),
+        vec![json!({"type": "offset", "voice": 1, "param": "tune", "value": 0.5})],
+        "stale echo ignored: fader still caught"
+    );
+}
+
+#[test]
+fn fast_encoder_turn_with_stale_echo_sums_all_detents() {
+    let (mut profile, bridge, now) = known();
+    profile.handle(PERFORM, &InputEvent::Relative { id: enc(0, 0), delta: 3 });
+    profile.handle(PERFORM, &InputEvent::Relative { id: enc(0, 0), delta: 4 });
+    bridge.borrow_mut().push(offsets_with(0, 4, 6.0 / 256.0));
+    profile.tick(now);
+    profile.handle(PERFORM, &InputEvent::Relative { id: enc(0, 0), delta: 5 });
+    let sent = bridge.borrow_mut().take_requests();
+    assert_eq!(sent.last(), Some(&json!({"type": "offset", "voice": 1, "param": "cut", "value": 24.0 / 256.0})));
+}
+
+#[test]
+fn unconfirmed_offset_times_out_and_outside_value_is_accepted() {
+    let (mut profile, bridge, now) = known();
+    profile.handle(PERFORM, &InputEvent::Relative { id: enc(0, 0), delta: 3 });
+    bridge.borrow_mut().take_requests();
+    bridge.borrow_mut().push(offsets_with(0, 4, 0.5));
+    profile.tick(now);
+    profile.tick(now + PRK4_MUTE_PENDING);
+    // Now the outside value (0.5 = 128 units) is shown: one detent more is 130.
+    profile.handle(PERFORM, &InputEvent::Relative { id: enc(0, 0), delta: 1 });
+    assert_eq!(
+        bridge.borrow_mut().take_requests(),
+        vec![json!({"type": "offset", "voice": 1, "param": "cut", "value": 130.0 / 256.0})]
+    );
+}

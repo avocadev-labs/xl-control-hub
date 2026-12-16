@@ -5,6 +5,7 @@
 
 pub mod mapping;
 pub mod mutes;
+pub mod offsets;
 pub mod pending;
 pub mod perform;
 pub mod routes;
@@ -27,6 +28,7 @@ use mapping::{
     label, relative, route_control, step, target, voice_button, voice_of,
 };
 use mutes::{Flags, MuteState};
+use offsets::OffsetState;
 use pending::Reported;
 use perform::{Offsets, PerformControl};
 use routes::Route;
@@ -130,7 +132,7 @@ pub struct Prk4Profile {
     /// LFO route per voice (MOD page); unknown until PRK-4 sends `routes`.
     routes: Reported<Route>,
     /// PERFORM offsets per voice; unknown until PRK-4 sends `offsets`.
-    offsets: Reported<Offsets>,
+    offsets: OffsetState,
     trig_until: [Option<Instant>; VOICES],
     banner_until: Option<Instant>,
     /// SEQ page: steps of the selected voice.
@@ -152,7 +154,7 @@ impl Prk4Profile {
             message: None,
             mutes: MuteState::default(),
             routes: Reported::default(),
-            offsets: Reported::default(),
+            offsets: OffsetState::default(),
             trig_until: [None; VOICES],
             banner_until: None,
             seq: SeqPage::default(),
@@ -195,9 +197,9 @@ impl Prk4Profile {
             Some("error") => {
                 let request = &frame["request"];
                 if request["type"] == "offset_reset" && request["voice"].is_null() {
-                    (0..VOICES).for_each(|v| {
-                        self.offsets.refused(v);
-                    });
+                    if (0..VOICES).fold(false, |any, v| self.offsets.refused(v) | any) {
+                        self.offsets_moved();
+                    }
                     return;
                 }
                 let voice = request["voice"].as_u64().and_then(|v| usize::try_from(v).ok());
@@ -210,9 +212,7 @@ impl Prk4Profile {
                         self.routes.refused(v);
                     }
                     Some("step" | "track") => self.seq.refused(v),
-                    Some("offset" | "offset_reset") => {
-                        self.offsets.refused(v);
-                    }
+                    Some("offset" | "offset_reset") if self.offsets.refused(v) => self.offsets_moved(),
                     _ => {}
                 }
             }
@@ -403,7 +403,8 @@ impl Prk4Profile {
         })
     }
 
-    /// PRK-4 reported offsets that are not our echo: PERFORM faders must catch them again.
+    /// Offsets changed other than by our faders (outside change, refusal, expiry): PERFORM faders
+    /// away from the new value must catch it again.
     fn offsets_moved(&mut self) {
         let shown = self.offsets.shown();
         for (col, takeover) in self.faders.iter_mut().enumerate() {
@@ -439,7 +440,7 @@ impl Prk4Profile {
             _ => return,
         };
         self.say_offset(voice, param, want[voice][param]);
-        if !self.offsets.go(want, now).is_empty() {
+        if self.offsets.go(want, now) {
             self.bridge.borrow_mut().requests.push(perform::request(voice, param, want[voice][param]));
         }
     }
@@ -466,7 +467,7 @@ impl Prk4Profile {
             }
         }
         self.say(text);
-        if !self.offsets.go(want, now).is_empty() {
+        if self.offsets.go(want, now) {
             self.bridge.borrow_mut().requests.push(perform::reset_request(target));
         }
     }
@@ -658,7 +659,7 @@ impl Profile for Prk4Profile {
         if std::mem::take(&mut self.bridge.borrow_mut().reconnected) {
             self.mutes = MuteState::default();
             self.routes = Reported::default();
-            self.offsets = Reported::default();
+            self.offsets = OffsetState::default();
             self.seq = SeqPage::default();
             self.trig_until = [None; VOICES];
         }
@@ -666,7 +667,9 @@ impl Profile for Prk4Profile {
         frames.iter().for_each(|f| self.apply_frame(f));
         self.mutes.expire(now);
         self.routes.expire(now);
-        self.offsets.expire(now);
+        if self.offsets.expire(now) {
+            self.offsets_moved();
+        }
         self.seq.expire(now);
         if self.overlay.as_ref().is_some_and(|(_, _, until)| now >= *until) {
             self.overlay = None;

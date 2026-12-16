@@ -1,4 +1,4 @@
-//! `Prk4Profile`: the PRK-4 SOUND page (docs/MIDI_CHART.md). All four voices at once, two columns
+//! `Prk4Profile`: the PRK-4 SOUND and MIXER pages (docs/MIDI_CHART.md). All four voices at once, two columns
 //! each. Values live in PRK-4 and come back over the link, so mouse, automation and preset changes
 //! update LEDs, OLED and fader takeover targets. The runner moves link traffic through a
 //! [`LinkBridge`]; the mapping math is in [`mapping`].
@@ -18,11 +18,9 @@ use serde_json::{Value, json};
 use crate::config::{OLED_OVERLAY_HOLD, PAGE_BANNER_HOLD, PRK4_PENDING_SET, TRIG_FLASH};
 use crate::profile::{Action, Profile};
 use mapping::{
-    Takeover, Target, VOICE_COLOURS, VOICES, VoiceButton, label, relative, step, target, voice_button, voice_of,
+    PAGES, Takeover, Target, VOICE_COLOURS, VOICES, VoiceButton, label, relative, step, target, voice_button, voice_of,
 };
 use mutes::{Flags, MuteState};
-
-const PAGES: [&str; 1] = ["SOUND"];
 
 /// Link values this close to a pending set count as its echo (one encoder step is 1/128).
 /// Exact echo matching relies on PRK-4's params having no `step_size`/skew (PRK-4 `params.rs`), so
@@ -112,6 +110,7 @@ pub struct Prk4Profile {
     /// Our own sets PRK-4 has not confirmed yet: value and when it was set.
     pending: HashMap<String, (f64, Instant)>,
     faders: [Takeover; VOICES * 2],
+    page: usize,
     shift: bool,
     now: Option<Instant>,
     overlay: Option<(ControlId, String, Instant)>,
@@ -130,6 +129,7 @@ impl Prk4Profile {
             params: HashMap::new(),
             pending: HashMap::new(),
             faders: [Takeover::default(); VOICES * 2],
+            page: 0,
             shift: false,
             now: None,
             overlay: None,
@@ -223,7 +223,7 @@ impl Prk4Profile {
     fn fader_param_moved(&mut self, id: &str, value: f64) {
         for (col, takeover) in self.faders.iter_mut().enumerate() {
             let fader = u8::try_from(col).ok().map(ControlId::Fader);
-            if fader.and_then(|f| target(f, false)).is_some_and(|t| t.param() == id) {
+            if fader.and_then(|f| target(self.page, f, false)).is_some_and(|t| t.param() == id) {
                 takeover.param_moved(value);
             }
         }
@@ -283,6 +283,18 @@ impl Prk4Profile {
                 self.say(format!("V{} SOLO {state}", voice + 1));
                 requests
             }
+            VoiceButton::MuteAll => {
+                let requests = self.mutes.toggle_all(now);
+                let state = if self.mutes.all_muted() { "ON" } else { "OFF" };
+                self.say(format!("ALL MUTE {state}"));
+                requests
+            }
+            VoiceButton::SoloClear => {
+                if self.mutes.solo().is_some() {
+                    self.say("SOLO CLEAR".to_owned());
+                }
+                self.mutes.clear_solo(now)
+            }
         };
         let mut bridge = self.bridge.borrow_mut();
         for (k, on) in requests {
@@ -290,10 +302,10 @@ impl Prk4Profile {
         }
     }
 
-    /// Row-2 voice button LEDs: dark until PRK-4 reported mutes; MUTE lit when muted, SOLO lit on
+    /// Voice button LEDs (MIXER rows 1 and 2): dark until PRK-4 reported mutes; MUTE lit when muted, SOLO lit on
     /// the soloed voice, TRIG dim with a full flash on a hit.
     fn voice_button_led(&self, control: ControlId) -> Option<Option<Rgb>> {
-        let (voice, button) = voice_button(control, self.shift)?;
+        let (voice, button) = voice_button(self.page, control, self.shift)?;
         if !self.mutes.known() {
             return Some(None);
         }
@@ -301,6 +313,8 @@ impl Prk4Profile {
         Some(match button {
             VoiceButton::Mute => self.mutes.muted(voice).then_some(colour),
             VoiceButton::Solo => (self.mutes.solo() == Some(voice)).then_some(colour),
+            VoiceButton::MuteAll => Some(if self.mutes.all_muted() { colour } else { colour.scaled(MUTED_DIM) }),
+            VoiceButton::SoloClear => Some(if self.mutes.solo().is_some() { colour } else { colour.scaled(MUTED_DIM) }),
             VoiceButton::Trig => {
                 let flashing = self.trig_until[voice].zip(self.now).is_some_and(|(until, now)| now < until);
                 Some(if flashing { colour } else { colour.scaled(MUTED_DIM) })
@@ -309,14 +323,19 @@ impl Prk4Profile {
     }
 
     fn on_value_input(&mut self, event: &InputEvent) {
-        let Some(Target::Knob(id)) = target(event.id(), false) else {
+        let Some(Target::Knob(id)) = target(self.page, event.id(), false) else {
             return;
         };
         let Some(current) = self.value(&id) else {
             return;
         };
         match *event {
-            InputEvent::Relative { delta, .. } => self.set(&id, relative(current, delta)),
+            InputEvent::Relative { delta, .. } => {
+                let value = relative(current, delta);
+                self.set(&id, value);
+                // A fader on the same param (MIXER FX send) must catch the new value again.
+                self.fader_param_moved(&id, value);
+            }
             InputEvent::Absolute { id: ControlId::Fader(col), value, .. } => {
                 let caught = self.faders.get_mut(usize::from(col)).is_some_and(|t| t.feed(f64::from(value), current));
                 if caught {
@@ -329,11 +348,11 @@ impl Prk4Profile {
     }
 
     fn on_press(&mut self, control: ControlId) {
-        if let Some((voice, button)) = voice_button(control, self.shift) {
+        if let Some((voice, button)) = voice_button(self.page, control, self.shift) {
             self.on_voice_button(voice, button);
             return;
         }
-        let Some(Target::Step(id, dir)) = target(control, self.shift) else {
+        let Some(Target::Step(id, dir)) = target(self.page, control, self.shift) else {
             return;
         };
         let Some(Param { value, steps: Some(steps), .. }) = self.params.get(&id).cloned() else {
@@ -351,7 +370,7 @@ impl Prk4Profile {
         let colour = VOICE_COLOURS[voice];
         // A muted voice's column is dimmed.
         let colour = if self.mutes.muted(voice) { colour.scaled(MUTED_DIM) } else { colour };
-        let target = target(control, self.shift)?;
+        let target = target(self.page, control, self.shift)?;
         match control {
             #[allow(clippy::cast_possible_truncation)]
             ControlId::Encoder { .. } => {
@@ -410,7 +429,8 @@ impl Profile for Prk4Profile {
         &PAGES
     }
 
-    fn enter(&mut self, _page: usize) {
+    fn enter(&mut self, page: usize) {
+        self.page = page;
         self.faders.iter_mut().for_each(Takeover::reset);
         self.overlay = None;
         self.banner_until = self.now.map(|now| now + PAGE_BANNER_HOLD);
@@ -437,13 +457,14 @@ impl Profile for Prk4Profile {
         }
     }
 
-    fn handle(&mut self, _page: usize, event: &InputEvent) -> Vec<Action> {
+    fn handle(&mut self, page: usize, event: &InputEvent) -> Vec<Action> {
+        self.page = page;
         match *event {
             InputEvent::Pressed(ControlId::Nav(Nav::Shift)) => self.shift = true,
             InputEvent::Released(ControlId::Nav(Nav::Shift)) => self.shift = false,
             InputEvent::Pressed(control) => self.on_press(control),
             InputEvent::Touched { id, on: true } => {
-                if let Some(t) = target(id, false) {
+                if let Some(t) = target(page, id, false) {
                     self.show(id, t.param());
                 }
             }

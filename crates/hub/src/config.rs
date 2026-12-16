@@ -77,3 +77,9 @@ pub const CHOICE_FILE: &str = "choice.json";
 
 /// How often the running Hub re-reads `choice.json` for a choice made by another process (`--pick`).
 pub const CHOICE_POLL: Duration = Duration::from_secs(1);
+
+/// How often the session publishes a snapshot (status, LEDs, OLED) for the menu bar window.
+pub const SNAPSHOT_PERIOD: Duration = Duration::from_millis(66);
+
+/// Status and error lines a snapshot keeps for the diagnostics panel.
+pub const SNAPSHOT_LOG_LINES: usize = 30;

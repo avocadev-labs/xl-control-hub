@@ -36,8 +36,9 @@ Run mode: auto
       and, while PRK-4 plays, write onto the playhead step (panel recordHit); row-1 turns lock the playing trig.
 - [x] H7. PERFORM page: temporary offsets layer + RESET (never written to the preset).
 - [x] H8. MASTER FX page: BBD (time, feedback, rate, depth, dark, long), send, comp threshold/amount, volume.
-- [ ] H9. AVOCADO DRUMS profile over its existing TCP link; AVOCADO DRUMS stops opening the LCXL3 itself
-      when the Hub is running (no two apps on one port).
+- [x] H9. AVOCADO DRUMS profile over its existing TCP link; AVOCADO DRUMS stops opening the LCXL3 itself
+      when the Hub is running (no two apps on one port). Pass-through, `hub.lock` flock (DECISIONS #7).
+      Picker (H10) should let the user choose AVOCADO DRUMS vs PRK-4 instead of the fixed priority.
 - [ ] H10. Ableton profile (hand the device back: DAW mode off, Hub releases the port), Generic MIDI
       profile, instrument picker on the OLED (Mode button), `docs/MIDI_CHART.md`, profile import/export,
       menu bar window (status, instances, mapping view, LED colours, diagnostics, restore defaults).

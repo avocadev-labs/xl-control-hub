@@ -13,6 +13,8 @@ publish = false
 avocado-lcxl3 = { git = "https://github.com/dorefraim-dev/AvocadoDrums.git", rev = "dbb2da3186843fcfb011c74ebe22414409c74cdb" }
 avocado-display = { git = "https://github.com/dorefraim-dev/AvocadoDrums.git", rev = "dbb2da3186843fcfb011c74ebe22414409c74cdb" }
 avocado-hal = { git = "https://github.com/dorefraim-dev/AvocadoDrums.git", rev = "dbb2da3186843fcfb011c74ebe22414409c74cdb" }
+# AVOCADO DRUMS link wire format (same rev; its wire protocol v3 is unchanged up to AvocadoDrums main 4f976c0).
+avocado-link = { git = "https://github.com/dorefraim-dev/AvocadoDrums.git", rev = "dbb2da3186843fcfb011c74ebe22414409c74cdb" }
 midir = "0.11"
 ctrlc = { version = "3", features = ["termination"] }
 serde_json = "1"

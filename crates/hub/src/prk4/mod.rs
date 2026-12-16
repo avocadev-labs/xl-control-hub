@@ -21,6 +21,8 @@ use mapping::{Takeover, Target, VOICE_COLOURS, VOICES, label, relative, step, ta
 const PAGES: [&str; 1] = ["SOUND"];
 
 /// Link values this close to a pending set count as its echo (one encoder step is 1/128).
+/// Exact echo matching relies on PRK-4's params having no `step_size`/skew (PRK-4 `params.rs`), so
+/// PRK-4 stores our value unchanged; revisit if one is added.
 const ECHO_EPSILON: f64 = 1e-4;
 
 /// Link traffic between the runner (which owns the `LinkService`) and the profile.
@@ -119,12 +121,18 @@ impl Prk4Profile {
     fn apply_frame(&mut self, frame: &Value) {
         match frame["type"].as_str() {
             Some("params") => {
+                // The full list is authoritative (e.g. the relist after a preset): no echoes to wait for.
+                self.pending.clear();
                 for p in frame["params"].as_array().into_iter().flatten() {
                     self.update(p);
                 }
             }
             Some("value" | "changed") => self.update(frame),
-            Some("preset") => self.bridge.borrow_mut().relist = true,
+            Some("preset") => {
+                // PRK-4 sends no `changed` for a preset load, so pending sets must not mask its values.
+                self.pending.clear();
+                self.bridge.borrow_mut().relist = true;
+            }
             _ => {}
         }
     }
@@ -181,9 +189,14 @@ impl Prk4Profile {
     }
 
     /// Changes `id` locally (so LEDs and further turns follow at once), marks it pending and queues
-    /// the set. The last text stays shown until PRK-4's confirmed text arrives.
+    /// the set. The last text stays shown until PRK-4's confirmed text arrives. A set equal to the
+    /// known value is dropped: PRK-4 would send no `changed`, so it would sit pending and mask
+    /// external values.
     fn set(&mut self, id: &str, value: f64) {
         if let Some(param) = self.params.get_mut(id) {
+            if (param.value - value).abs() <= ECHO_EPSILON {
+                return;
+            }
             param.value = value;
         }
         if let Some(now) = self.now {

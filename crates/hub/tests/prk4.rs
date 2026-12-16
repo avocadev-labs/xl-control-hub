@@ -196,3 +196,30 @@ fn external_change_after_pending_timeout_releases_the_fader() {
     profile.handle(0, &InputEvent::Absolute { id: ControlId::Fader(1), value: 0.55, raw: 0 });
     assert!(bridge.borrow_mut().take_sets().is_empty(), "released: must catch 0.2 again");
 }
+
+#[test]
+fn preset_within_the_pending_window_is_adopted_and_releases_the_fader() {
+    let (mut profile, bridge, now) = profile_with_params();
+    catch_level_at_half(&mut profile, &bridge);
+    bridge.borrow_mut().push(json!({"type": "preset", "rev": 4}));
+    bridge.borrow_mut().push(json!({"type": "params", "params": [
+        {"id": "level_1", "name": "Level", "value": 0.2, "text": "0.20", "steps": null},
+    ]}));
+    profile.tick(now);
+    profile.handle(0, &InputEvent::Absolute { id: ControlId::Fader(1), value: 0.55, raw: 0 });
+    assert!(bridge.borrow_mut().take_sets().is_empty(), "released: must catch 0.2 again");
+    profile.handle(0, &InputEvent::Absolute { id: ControlId::Fader(1), value: 0.15, raw: 0 });
+    assert_eq!(bridge.borrow_mut().take_sets().len(), 1, "caught by crossing the preset value");
+}
+
+#[test]
+fn set_equal_to_the_current_value_is_not_sent_or_pending() {
+    let (mut profile, bridge, now) = profile_with_params();
+    let fader = |value: f32| InputEvent::Absolute { id: ControlId::Fader(1), value, raw: 0 };
+    profile.handle(0, &fader(0.8));
+    assert!(bridge.borrow_mut().take_sets().is_empty(), "caught at the same value: nothing to send");
+    bridge.borrow_mut().push(json!({"type": "changed", "id": "level_1", "value": 0.3}));
+    profile.tick(now);
+    profile.handle(0, &fader(0.55));
+    assert!(bridge.borrow_mut().take_sets().is_empty(), "external value adopted: fader released");
+}

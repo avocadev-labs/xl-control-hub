@@ -287,7 +287,8 @@ fn remembered_hand_back_never_opens_the_ports() {
 /// afterwards reopens it exactly once (the route step of the runner, with a fake transport).
 #[test]
 fn choice_file_change_applies_while_running() {
-    use xl_control_hub::choice::{self, ChoiceWatcher, Handback, Route, Target};
+    use xl_control_hub::choice::{self, ChoiceWatcher, Handback, Target};
+    use xl_control_hub::runner;
     let dir = std::env::temp_dir().join(format!("xlhub-choice-watch-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut watcher = ChoiceWatcher::default();
@@ -295,11 +296,10 @@ fn choice_file_change_applies_while_running() {
     choice::save(&dir, None).expect("save");
     let mut rig = Rig::connected(1);
     let apply = |rig: &mut Rig, watcher: &mut ChoiceWatcher| {
-        if let Some(changed) = watcher.poll(&dir) {
-            match choice::resolve(changed.as_ref(), &[], None, false) {
-                Route::Handback(kind) => rig.hub.hand_back(kind),
-                _ => rig.hub.resume(),
-            }
+        let mut choice = None;
+        if runner::poll_choice_file(watcher, &dir, &mut choice).is_some() {
+            let route = choice::resolve(choice.as_ref(), &[], None, false);
+            runner::apply_route(&mut rig.hub, &route, |_| {});
         }
         rig.tick(1000);
     };

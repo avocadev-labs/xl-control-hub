@@ -16,6 +16,7 @@ pub mod oled;
 pub mod picker;
 pub mod prk4;
 pub mod profile;
+pub mod runner;
 pub mod transport;
 
 pub use hub::Hub;

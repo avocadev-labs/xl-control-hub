@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use xl_control_hub::choice::{self, ChoiceWatcher, Route, Target};
+use xl_control_hub::choice::{self, ChoiceWatcher, Target};
 use xl_control_hub::config::{
     CHOICE_POLL, DRUMS_ADDRESS, DRUMS_RELEASE_POLL, DRUMS_RELEASE_WARN, HUB_TAKEOVER_DELAY, LOOP_PERIOD,
 };
@@ -27,12 +27,8 @@ use xl_control_hub::lock::{HubLock, drums_holds_device, support_dir, wait_for_re
 use xl_control_hub::midi::MidirProvider;
 use xl_control_hub::picker;
 use xl_control_hub::prk4::{LinkBridge, Prk4Profile, SharedBridge};
+use xl_control_hub::runner;
 use xl_control_hub::{Hub, ProfileManager};
-
-/// Profile indices in the manager.
-const ECHO: usize = 0;
-const PRK4: usize = 1;
-const DRUMS: usize = 2;
 
 const USAGE: &str = "usage: xl-control-hub [--pick auto|drums|ableton|generic|prk4:<pid>-<instance>]";
 
@@ -110,14 +106,14 @@ fn main() {
         hub.take_status().iter().for_each(|line| println!("{line}"));
         if let Some(pick) = hub.take_pick() {
             choice = Some(pick);
-            remember(&dir, choice.as_ref());
-            watcher.note(choice.as_ref());
+            if remember(&dir, choice.as_ref()) {
+                watcher.note(choice.as_ref());
+            }
         }
         if Instant::now() >= next_choice_poll {
             next_choice_poll = Instant::now() + CHOICE_POLL;
-            if let Some(changed) = watcher.poll(&dir) {
+            if let Some(changed) = runner::poll_choice_file(&mut watcher, &dir, &mut choice) {
                 println!("instrument choice changed: {changed:?}");
-                choice = changed;
             }
         }
         if let Some(link) = link.as_ref() {
@@ -129,7 +125,12 @@ fn main() {
         let keys: Vec<String> = links.instances.iter().map(|i| i.key.clone()).collect();
         let route = choice::resolve(choice.as_ref(), &keys, links.picked.as_deref(), drums_up);
         hub.set_instruments(picker::entries(&links.instances, drums_up));
-        apply_route(&mut hub, link.as_ref(), &mut links, &route);
+        runner::apply_route(&mut hub, &route, |key| {
+            if links.picked.as_deref() != Some(key) {
+                link.iter().for_each(|l| l.pick(key));
+                links.picked = Some(key.to_owned());
+            }
+        });
         std::thread::sleep(LOOP_PERIOD);
     }
     hub.shutdown();
@@ -167,38 +168,16 @@ fn pick_and_exit(arg: &str) -> ! {
 }
 
 /// Saves the choice, reporting (not failing) when the settings file cannot be written.
-fn remember(dir: &Path, choice: Option<&Target>) {
+fn remember(dir: &Path, choice: Option<&Target>) -> bool {
     match choice::save(dir, choice) {
-        Ok(()) => println!("instrument choice: {choice:?}"),
-        Err(e) => eprintln!("xl-control-hub: cannot save the instrument choice: {e}"),
-    }
-}
-
-/// Makes the hub run `route`: picks the PRK-4 instance, switches profile, or hands the controller back.
-fn apply_route(hub: &mut Hub<MidirProvider>, link: Option<&LinkService>, links: &mut Links, route: &Route) {
-    let (profile, current) = match route {
-        Route::Handback(kind) => {
-            // Echo is the idle profile: leaving PRK-4 or AVOCADO DRUMS releases what they hold.
-            if hub.profiles().active() != ECHO {
-                hub.switch_profile(ECHO);
-            }
-            hub.hand_back(*kind);
-            return;
+        Ok(()) => {
+            println!("instrument choice: {choice:?}");
+            true
         }
-        Route::Prk4(key) => {
-            if links.picked.as_ref() != Some(key) {
-                link.inspect(|l| l.pick(key));
-                links.picked = Some(key.clone());
-            }
-            (PRK4, Some(Target::Prk4(key.clone())))
+        Err(e) => {
+            eprintln!("xl-control-hub: cannot save the instrument choice: {e}");
+            false
         }
-        Route::Drums => (DRUMS, Some(Target::Drums)),
-        Route::Echo => (ECHO, None),
-    };
-    hub.resume();
-    hub.set_current(current);
-    if hub.profiles().active() != profile {
-        hub.switch_profile(profile);
     }
 }
 

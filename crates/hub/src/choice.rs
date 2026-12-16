@@ -163,7 +163,8 @@ fn parse_file(text: &str) -> Option<Option<Target>> {
 /// Saves `choice` to `dir` (write to a temporary file, then rename, so a crash never leaves half a file).
 pub fn save(dir: &Path, choice: Option<&Target>) -> Result<(), String> {
     let path = dir.join(CHOICE_FILE);
-    let tmp = path.with_extension("json.tmp");
+    // The process id keeps the Hub's picker and a concurrent `--pick` from sharing one tmp file.
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
     std::fs::create_dir_all(dir)
         .and_then(|()| std::fs::write(&tmp, serialize(choice)))
         .and_then(|()| std::fs::rename(&tmp, &path))

@@ -1,7 +1,7 @@
 # PRK-4 link protocol (v1)
 
 Hub ↔ PRK-4 plugin instance, DECISIONS #3 and #6. Design, limits and security choices: PRK-4
-`docs/DECISIONS.md` §34 (closed-panel sets: §35) (the one decision reference for both sides). Implemented in PRK-4 `crates/prk4-plugin/src/link/`
+`docs/DECISIONS.md` §34 (closed-panel sets: §36) (the one decision reference for both sides). Implemented in PRK-4 `crates/prk4-plugin/src/link/`
 (server) and here in `crates/hub/src/link/` (client).
 
 ## Transport
@@ -58,6 +58,6 @@ Replies come in request order; `changed`/`preset` may arrive between them.
   instance whose audio ran is deactivated before it is destroyed). So closed-panel sets work once the panel
   was open at least once while audio has been running since activation; otherwise (never opened, closed
   before audio ran, after a deactivate or a state reload without audio) they fail with `panel-closed`,
-  and opening and closing the panel while audio runs fixes it. PRK-4 `docs/DECISIONS.md` §35.
+  and opening and closing the panel while audio runs fixes it. PRK-4 `docs/DECISIONS.md` §36.
 - `track` is always null: nih-plug does not expose the host's track name.
 - Echo latency ~33 ms (the plugin diffs parameter values at ~30 Hz on its link thread).

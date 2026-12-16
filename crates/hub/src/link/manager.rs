@@ -55,6 +55,18 @@ impl LinkManager {
         reply
     }
 
+    /// `changed`/`preset` events from the picked instance; a read error drops the connection.
+    pub fn events(&mut self) -> Vec<Value> {
+        let Some(client) = self.client.as_mut() else {
+            return Vec::new();
+        };
+        client.events().unwrap_or_else(|e| {
+            self.client = None;
+            self.status.push(format!("link: dropped connection after read error: {e}"));
+            Vec::new()
+        })
+    }
+
     /// Picks an instance by key and connects to it; `false` if no such instance is known.
     pub fn pick(&mut self, key: &str) -> bool {
         let Some(found) = self.instances.iter().find(|i| i.key == key) else {

@@ -5,7 +5,7 @@ use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use xl_control_hub::link::{LinkManager, LinkService, LinkUpdate, read_frame, write_frame};
+use xl_control_hub::link::{Command, LinkManager, LinkService, LinkUpdate, coalesce, read_frame, write_frame};
 
 fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("xlch-{name}-{}", std::process::id()));
@@ -184,11 +184,73 @@ fn service_runs_the_link_off_the_caller_thread() {
         let _ = service.poll();
     }
     assert!(started.elapsed() < Duration::from_millis(50), "poll never blocks");
-    let reply = wait_for(&service, |u| matches!(u, LinkUpdate::Reply(_)));
+    let reply = wait_for(&service, |u| matches!(u, LinkUpdate::Reply(Err(_))));
     assert!(matches!(reply, Some(LinkUpdate::Reply(Err(_)))), "{reply:?}");
 
     let stopped = Instant::now();
     drop(service);
     assert!(stopped.elapsed() < Duration::from_secs(1), "drop joins promptly");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn rescans_keep_running_under_steady_command_traffic() {
+    let dir = temp_dir("starve");
+    let service = LinkService::start(dir.clone()).expect("start");
+    let k = key(1);
+    let started = Instant::now();
+    let mut instance = None;
+    let mut found = false;
+    // A command every 5 ms (faster than LINK_IDLE), as while a knob turns.
+    while started.elapsed() < Duration::from_secs(3) && !found {
+        if instance.is_none() && started.elapsed() > Duration::from_millis(100) {
+            instance = Some(fake_prk4(&dir, &k, None));
+        }
+        service.request(json!({"type": "get", "id": "tune_1"}));
+        found = service.poll().iter().any(|u| matches!(u, LinkUpdate::Instances { list, .. } if !list.is_empty()));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(found, "the new instance was found while commands kept coming");
+    drop(service);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn queued_sets_keep_the_latest_value_per_param() {
+    let set = |id: &str, v: f64| Command::Set(id.into(), v);
+    let pick = Command::Pick("k".into());
+    let out =
+        coalesce(vec![set("tune_1", 0.1), set("level_1", 0.5), set("tune_1", 0.3), pick.clone(), set("tune_1", 0.4)]);
+    assert_eq!(out, vec![set("tune_1", 0.4), set("level_1", 0.5), pick]);
+}
+
+#[test]
+fn events_between_replies_are_kept_and_read_without_blocking() {
+    let dir = temp_dir("events");
+    let path = dir.join(format!("{}.sock", key(1)));
+    let listener = UnixListener::bind(&path).expect("bind");
+    let hello =
+        json!({"type": "hello", "v": 1, "plugin": "PRK-4", "version": "t", "pid": 1, "instance": 1, "track": null});
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept");
+        for frame in [hello, json!({"type": "changed", "id": "tune_1", "value": 0.25}), json!({"type": "ok"})] {
+            write_frame(&mut stream, frame.to_string().as_bytes()).expect("write");
+        }
+        let _ = read_frame(&mut stream);
+        write_frame(&mut stream, json!({"type": "preset", "rev": 2}).to_string().as_bytes()).expect("write");
+        std::thread::sleep(Duration::from_millis(300));
+    });
+    let mut client = xl_control_hub::link::LinkClient::connect(&path).expect("connect");
+    let reply = client.request(&json!({"type": "subscribe"})).expect("reply");
+    assert_eq!(reply["type"], "ok");
+    std::thread::sleep(Duration::from_millis(50));
+    let started = Instant::now();
+    let events = client.events().expect("events");
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(events[0]["id"], "tune_1");
+    assert_eq!(events[1]["type"], "preset");
+    assert!(client.events().expect("none").is_empty());
+    assert!(started.elapsed() < Duration::from_millis(100), "no blocking when idle");
+    server.join().expect("server");
     let _ = std::fs::remove_dir_all(&dir);
 }

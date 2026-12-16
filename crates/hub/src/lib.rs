@@ -10,6 +10,7 @@ pub mod link;
 pub mod manager;
 pub mod midi;
 pub mod oled;
+pub mod prk4;
 pub mod profile;
 pub mod transport;
 

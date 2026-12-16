@@ -73,6 +73,7 @@ impl<P: PortProvider> Hub<P> {
         if self.port.is_none() {
             return;
         }
+        self.profiles.tick(now);
         self.process_input(now);
         self.refresh_leds();
         self.refresh_oled(now);

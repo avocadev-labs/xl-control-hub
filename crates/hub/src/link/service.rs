@@ -1,7 +1,7 @@
 //! Runs the `LinkManager` on its own thread so a slow or stuck PRK-4 instance can never stall the
 //! 5 ms controller loop. Commands go in and updates come out over channels; neither side blocks.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
@@ -11,9 +11,33 @@ use super::client::Instance;
 use super::manager::LinkManager;
 use crate::config::LINK_IDLE;
 
-enum Command {
+/// A command for the link thread.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
+    /// Pick an instance by key.
     Pick(String),
+    /// Send a request; its reply comes back as `LinkUpdate::Reply`.
     Request(Value),
+    /// Set a parameter (normalized). PRK-4 applies it later, so no `get` follows (it would return the
+    /// old value); the applied value comes back as a `changed` event.
+    Set(String, f64),
+}
+
+/// Keeps one `Set` per parameter (the latest value, at the place of the first one) so fast knob
+/// turns queued while the link was busy cost one round trip each, not one per detent.
+pub fn coalesce(commands: Vec<Command>) -> Vec<Command> {
+    let mut out: Vec<Command> = Vec::with_capacity(commands.len());
+    for command in commands {
+        if let Command::Set(id, value) = &command {
+            let earlier = out.iter_mut().find(|c| matches!(c, Command::Set(other, _) if other == id));
+            if let Some(Command::Set(_, old)) = earlier {
+                *old = *value;
+                continue;
+            }
+        }
+        out.push(command);
+    }
+    out
 }
 
 /// What the link thread reports.
@@ -25,6 +49,8 @@ pub enum LinkUpdate {
     Instances { list: Vec<Instance>, picked: Option<String> },
     /// The reply to a `request`, or the error text (the connection is then dropped).
     Reply(Result<Value, String>),
+    /// A `changed` or `preset` event from the picked instance (subscribed on every connect).
+    Event(Value),
 }
 
 /// Handle to the link thread; dropping it stops and joins the thread.
@@ -55,6 +81,11 @@ impl LinkService {
         self.send(Command::Request(request));
     }
 
+    /// Sets a parameter of the picked instance; queued sets of one id are coalesced.
+    pub fn set(&self, id: &str, value: f64) {
+        self.send(Command::Set(id.to_owned(), value));
+    }
+
     /// Updates since the last call (never blocks).
     pub fn poll(&self) -> Vec<LinkUpdate> {
         self.updates.try_iter().collect()
@@ -79,17 +110,31 @@ impl Drop for LinkService {
 
 fn run(mut link: LinkManager, inbox: &Receiver<Command>, outbox: &Sender<LinkUpdate>) {
     let mut shown: Option<(Vec<Instance>, Option<String>)> = None;
+    let mut last_tick: Option<Instant> = None;
+    let mut connected = false;
     loop {
-        match inbox.recv_timeout(LINK_IDLE) {
-            Ok(Command::Pick(key)) => {
-                link.pick(&key);
-            }
-            Ok(Command::Request(request)) => {
-                let reply = link.request(&request).map_err(|e| e.to_string());
-                let _ = outbox.send(LinkUpdate::Reply(reply));
-            }
-            Err(RecvTimeoutError::Timeout) => link.tick(Instant::now()),
+        let first = match inbox.recv_timeout(LINK_IDLE) {
+            Ok(command) => Some(command),
+            Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => return,
+        };
+        let batch: Vec<Command> = first.into_iter().chain(inbox.try_iter()).collect();
+        for command in coalesce(batch) {
+            execute(&mut link, command, outbox);
+        }
+        // Tick on time even under steady command traffic (knob turns), so rescans and
+        // reconnects are never starved.
+        let now = Instant::now();
+        if last_tick.is_none_or(|t| now.duration_since(t) >= LINK_IDLE) {
+            link.tick(now);
+            last_tick = Some(now);
+        }
+        if !connected && link.client().is_some() {
+            on_connect(&mut link, outbox);
+        }
+        connected = link.client().is_some();
+        for event in link.events() {
+            let _ = outbox.send(LinkUpdate::Event(event));
         }
         for line in link.take_status() {
             let _ = outbox.send(LinkUpdate::Status(line));
@@ -99,5 +144,33 @@ fn run(mut link: LinkManager, inbox: &Receiver<Command>, outbox: &Sender<LinkUpd
             let _ = outbox.send(LinkUpdate::Instances { list: now.0.clone(), picked: now.1.clone() });
             shown = Some(now);
         }
+    }
+}
+
+fn execute(link: &mut LinkManager, command: Command, outbox: &Sender<LinkUpdate>) {
+    match command {
+        Command::Pick(key) => {
+            link.pick(&key);
+        }
+        Command::Request(request) => {
+            let reply = link.request(&request).map_err(|e| e.to_string());
+            let _ = outbox.send(LinkUpdate::Reply(reply));
+        }
+        Command::Set(id, value) => {
+            let failure = match link.request(&json!({"type": "set", "id": id, "value": value})) {
+                Ok(reply) if reply["type"] == "ok" => return,
+                Ok(reply) => reply["message"].to_string(),
+                Err(e) => e.to_string(),
+            };
+            let _ = outbox.send(LinkUpdate::Status(format!("link: set {id}: {failure}")));
+        }
+    }
+}
+
+/// A fresh connection: subscribe to changes and read every parameter (value, text, steps).
+fn on_connect(link: &mut LinkManager, outbox: &Sender<LinkUpdate>) {
+    for request in [json!({"type": "subscribe", "on": true}), json!({"type": "list"})] {
+        let reply = link.request(&request).map_err(|e| e.to_string());
+        let _ = outbox.send(LinkUpdate::Reply(reply));
     }
 }

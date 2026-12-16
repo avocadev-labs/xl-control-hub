@@ -12,6 +12,12 @@ pub const LOOP_PERIOD: Duration = Duration::from_millis(5);
 /// Minimum gap between OLED frames: the device acknowledges about 15 frames per second.
 pub const OLED_FRAME_INTERVAL: Duration = Duration::from_millis(66);
 
+/// How long the OLED shows a touched or moved parameter.
+pub const OLED_OVERLAY_HOLD: Duration = Duration::from_millis(1500);
+
+/// How long the OLED shows the page name after page entry.
+pub const PAGE_BANNER_HOLD: Duration = Duration::from_millis(1000);
+
 /// How often the PRK-4 link folder is rescanned for instances that appeared or went away.
 pub const LINK_SCAN: Duration = Duration::from_secs(1);
 
@@ -20,3 +26,7 @@ pub const LINK_IDLE: Duration = Duration::from_millis(20);
 
 /// How long the hub waits for a PRK-4 instance's `hello` or reply.
 pub const LINK_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// How long a PRK-4 value the hub set stays pending: until then link values that differ from it are
+/// stale echoes (PRK-4 applies sets asynchronously) and are ignored; after it, PRK-4's value wins.
+pub const PRK4_PENDING_SET: Duration = Duration::from_millis(200);

@@ -20,8 +20,11 @@ Run mode: auto
 - [x] H2b. Sets with the PRK-4 panel closed (spike): PRK-4 keeps the editor's host context after the first
       panel open and applies sets on the macOS main queue (still begin/set/end); `panel-closed` only before
       the first open per instance load or after the host deactivates it. PRK-4 DECISIONS §35.
-- [ ] H3. PRK-4 SOUND page (tune, decay, p1, p2, drive, send / cut, level; ALGO, MODE, VCF, MUTE; SHIFT
+- [x] H3. PRK-4 SOUND page (tune, decay, p1, p2, drive, send / cut, level; ALGO, MODE, VCF, MUTE; SHIFT
       layer ◂ALGO ◂MODE TRIG SOLO). Relative encoders, fader soft takeover, OLED param overlay.
+      MUTE, TRIG, SOLO left unassigned (no PRK-4 mute param, no link trigger): see H3b.
+- [ ] H3b. PRK-4 `mute_n` params + link `trig` request; then MUTE, SOLO (Hub-side) and TRIG on the
+      SOUND page (docs/MIDI_CHART.md).
 - [ ] H4. MIXER page + Hub-side SOLO (mutes others, restores). No pan (PRK-4 is mono).
 - [ ] H5. MOD page: LFO on/rate/level/wave/sync; destination only once confirmed in `prk4-engine`.
 - [ ] H6. SEQ page: 16 steps of selected voice, playhead, step hold + encoder = step lock

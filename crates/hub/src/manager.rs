@@ -41,6 +41,8 @@ impl ProfileManager {
         let ok = index < self.profiles.len();
         if ok {
             self.active = index;
+            let page = self.page();
+            self.profiles[index].enter(page);
         }
         ok
     }
@@ -64,7 +66,13 @@ impl ProfileManager {
             return Vec::new();
         };
         self.pages[self.active] = next;
+        self.profiles[self.active].enter(next);
         vec![Action::Status(format!("{}: page {}", self.name(), self.profiles[self.active].pages()[next]))]
+    }
+
+    /// Lets the active profile take link updates and expire timed overlays.
+    pub fn tick(&mut self, now: std::time::Instant) {
+        self.profiles[self.active].tick(now);
     }
 
     /// Wanted LEDs: the profile's, plus Page ◂ ▸ lit where another page exists.

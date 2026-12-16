@@ -73,7 +73,7 @@ fn page_controls_list_only_mapped_controls() {
         view::page_controls(MASTER, false).iter().filter(|(id, _)| matches!(id, ControlId::Fader(_))).count(),
         6
     );
-    assert_eq!(view::page_names().len(), 6);
+    assert_eq!(view::page_names().len(), 7);
 }
 
 #[test]

@@ -56,6 +56,14 @@ order stay SOUND, MIXER, MOD, SEQ, PERFORM, MASTER FX.
       V3 purple, V4 cyan; `send_1..4` on MASTER FX encoder row 3 cols 1-4 (DECISIONS #12).
 - [x] H12: OLED home screen + page pop-up + touch info
 - [x] H13: MOD hold gesture on Solo/Arm
+## E1-E3: ENGINE page (approved mock-up 2026-12-17)
+
+- [x] E1 (prk4): E, F, G, H, CRUSH, RING as host params `e_N f_N g_N h_N crush_N ring_N`
+- [x] E2 (prk4): link `labels` event; `step` locks for `algo`/`mode` and the six engine params
+- [x] E3: ENGINE page 2/7 (P1/P2, E..H, CRUSH/RING, ALGO/MODE, TRIG/MUTE), names from `labels`
+      (null = dark), ALGO/MODE within 3 positions, held SEQ steps kept on SOUND/ENGINE and locked
+      from there (SHIFT clears) (DECISIONS #15)
+
 - [ ] H14: CONTROL ALL on Mute/Select
 - [ ] H15: PERFORM macros M1-M7 with ASSIGN, plus M8 scene A/B morph
 - [ ] H16: SEQ step copy/paste/clear/undo gestures

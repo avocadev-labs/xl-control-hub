@@ -7,7 +7,7 @@
 use avocado_hal::{ControlId, InputEvent, Nav, Rgb};
 use serde_json::{Value, json};
 
-use super::mapping::{VOICE_COLOURS, VOICES, param_id};
+use super::mapping::{ENGINE, SEQ, SOUND, VOICE_COLOURS, VOICES, param_id};
 use super::pending::Reported;
 use super::routes::DESTS;
 use super::seq::{self, Row, SETTINGS, STEP_OPTIONS};
@@ -88,6 +88,33 @@ impl SeqPage {
     pub fn disarm(&mut self) {
         self.rec = false;
         self.pad_until = [None; seq::STEPS];
+    }
+
+    /// The page changed to `page`: held steps stay on SEQ, SOUND and ENGINE (their controls then
+    /// write locks), and are dropped elsewhere. Their later release never toggles the trig.
+    pub fn page_changed(&mut self, page: usize) {
+        self.used = true;
+        if !matches!(page, SEQ | SOUND | ENGINE) {
+            self.held.clear();
+        }
+    }
+
+    /// A held step button released on another page: the hold ends without a toggle.
+    pub fn release_elsewhere(&mut self, control: ControlId) {
+        if let Some(step) = step_of(control) {
+            self.held.retain(|s| *s != step);
+        }
+    }
+
+    /// Voice and held steps (press order) whose locks SOUND/ENGINE controls write.
+    pub fn held(&self) -> Option<(usize, &[usize])> {
+        (self.known() && !self.held.is_empty()).then_some((self.voice, self.held.as_slice()))
+    }
+
+    /// Lock `index` ([`seq::LOCK_PARAMS`]) of voice `voice`'s first held step.
+    pub fn held_lock(&self, voice: usize, index: usize) -> Option<f64> {
+        let (v, held) = self.held().filter(|(v, _)| *v == voice)?;
+        self.rows.shown()[v].steps[held[0]].locks.get(index).copied().flatten()
     }
 
     /// Whether RECORD is armed.
@@ -251,7 +278,12 @@ impl Prk4Profile {
     }
 
     /// [`Self::edit_steps`] on voice `voice` (0-based).
-    fn edit_voice_steps(&mut self, voice: usize, steps: &[usize], edit: impl Fn(seq::Step) -> seq::Step) -> Row {
+    pub(super) fn edit_voice_steps(
+        &mut self,
+        voice: usize,
+        steps: &[usize],
+        edit: impl Fn(seq::Step) -> seq::Step,
+    ) -> Row {
         let old = self.seq.rows.shown()[voice];
         let mut want = old;
         for &s in steps {

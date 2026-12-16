@@ -27,7 +27,7 @@ use crate::profile::{Action, Profile};
 use mapping::{
     LFO_COLOUR, MASTER_COLOUR, MasterButton, PAGES, PERFORM, RouteControl, SEQ, Takeover, Target, VOICE_COLOURS,
     VOICES, VoiceButton, is_global, is_switch, label, master_button, relative, route_control, step, target,
-    voice_button, voice_of,
+    voice_button, voice_of, voice_of_param,
 };
 use mutes::{Flags, MuteState};
 use offsets::OffsetState;
@@ -627,7 +627,8 @@ impl Prk4Profile {
                 _ => colour,
             });
         }
-        let voice = voice_of(control)?;
+        // The column's voice, except MASTER FX's voice sends (row 3, columns 1-4).
+        let voice = voice_of_param(target.param()).or_else(|| voice_of(control))?;
         let colour = VOICE_COLOURS[voice];
         // A muted voice's column is dimmed.
         let colour = if self.mutes.muted(voice) { colour.scaled(MUTED_DIM) } else { colour };
@@ -644,7 +645,7 @@ impl Prk4Profile {
     fn draw_overlay(&self, canvas: &mut Canvas<'_>, control: ControlId, id: &str) {
         let voice = match control {
             ControlId::Fader(col) if self.page == SEQ => Some(usize::from(col)),
-            _ => voice_of(control),
+            _ => voice_of_param(id).or_else(|| voice_of(control)),
         };
         let title = match voice {
             Some(v) if !is_global(id) => format!("V{} {}", v + 1, label(id)),

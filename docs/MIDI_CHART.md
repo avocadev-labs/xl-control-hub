@@ -21,20 +21,21 @@ setting is that choice (export/import: DECISIONS #11).
 
 All four voices at once, no voice selection: columns 1-2 = voice 1, 3-4 = voice 2, 5-6 = voice 3,
 7-8 = voice 4 (`_n` below = the voice number). Column A is the odd column, B the even one.
-LEDs use the voice colours V1 #ff7a1a, V2 #f2c14e, V3 #35c4b5, V4 #5b8cff (encoders dimmed by
+LEDs use the voice colours V1 red #ff1818, V2 orange #ff8000, V3 purple #a030ff, V4 cyan #00e0ff
+(brief v2, H11; same constants in the window; encoders dimmed by
 value). Values come back from PRK-4 (`changed`, `value`, `list` after `preset`), so mouse,
 automation and preset loads update LEDs, the OLED and fader targets. Nothing is sent on page entry.
 
 | Control | Param id | Message in | Behaviour |
 |---|---|---|---|
-| Encoder row 1, A | `tune_n` | relative CC | 1/128 per detent, clamped |
-| Encoder row 2, A | `decay_n` | relative CC | as above |
-| Encoder row 3, A | `p1_n` | relative CC | as above |
-| Encoder row 1, B | `p2_n` | relative CC | as above |
-| Encoder row 2, B | `drive_n` | relative CC | as above |
-| Encoder row 3, B | `send_n` | relative CC | as above |
-| Fader A | `cut_n` | absolute CC | soft takeover: sends only after reaching/crossing the value; OLED shows ▲/▼ until caught |
-| Fader B | `level_n` | absolute CC | as above |
+| Encoder row 1, A | `tune_n` | relative CC | TUNE; 1/128 per detent, clamped |
+| Encoder row 1, B | `decay_n` | relative CC | DECAY; as above |
+| Encoder row 2, A | `p1_n` | relative CC | P1 (algorithm-dependent name from PRK-4); as above |
+| Encoder row 2, B | `p2_n` | relative CC | P2 (algorithm-dependent name); as above |
+| Encoder row 3, A | `cut_n` | relative CC | CUTOFF; as above |
+| Encoder row 3, B | `drive_n` | relative CC | DRIVE; as above |
+| Fader A (left) | `level_n` | absolute CC | VOLUME; soft takeover: sends only after reaching/crossing the value; OLED shows ▲/▼ until caught |
+| Fader B (right) | `send_n` | absolute CC | FX SEND; as above |
 | Button row 1, A | `algo_n` | button CC | ALGO ▸: next position (wraps); SHIFT: ◂ ALGO |
 | Button row 1, B | `mode_n` | button CC | MODE ▸: next position (wraps); SHIFT: ◂ MODE |
 | Button row 2, A | `filter_n` | button CC | VCF LP → BP → HP (cycles); SHIFT: TRIG (link `trig`, velocity 1; LED dim voice colour, full for 120 ms on a hit) |
@@ -156,7 +157,7 @@ cleared when PRK-4 loads a state. Same voice columns and colours as SOUND (cols 
 
 | Control | Link | Behaviour |
 |---|---|---|
-| Encoder rows 1-3, A | `offset` `cut` / `drive` / `p1` | relative, 1/128 per detent, offset -1..+1. OLED `V2 VCF CUT +0.15`. LED brighter the larger the offset |
+| Encoder rows 1-3, A | `offset` `cut` / `drive` / `p1` | relative, 1/128 per detent, offset -1..+1. OLED `V2 CUTOFF +0.15`. LED brighter the larger the offset |
 | Encoder rows 1-3, B | `offset` `p2` / `send` / `level` | as column A |
 | Fader A / B | `offset` `tune` / `decay` | absolute, centre = no offset, soft takeover from the current offset |
 | Button row 1, A | `trig` | TRIG; SHIFT: SOLO |
@@ -177,7 +178,7 @@ page, not split in four. Same param plumbing as SOUND: encoders relative (1/128 
 absolute with soft takeover, pending sets confirmed by PRK-4's `changed` echo, OLED `BBD TIME <PRK-4
 text>`. A param on both an encoder and a fader shares one value: an encoder turn makes the fader
 catch again (as MIXER's FX send). Nothing is sent on page entry. LEDs #5bc8ff; encoders brighter
-with the value, switches lit when on.
+with the value, switches lit when on; the voice sends in their voice colour.
 
 | Control | Param | Behaviour |
 |---|---|---|
@@ -185,7 +186,7 @@ with the value, switches lit when on.
 | Encoder row 1, cols 5-6 | `bbd_dark`, `bbd_long` | switch: turn right = on, left = off |
 | Encoder row 1, cols 7-8 | `master_send`, `master_threshold` | relative (SEND, COMP THR) |
 | Encoder row 2, cols 1-2 | `master_amount`, `master_volume` | relative (COMP AMOUNT, VOLUME); cols 3-8 dark |
-| Encoder row 3 | — | dark |
+| Encoder row 3, cols 1-4 | `send_1` … `send_4` | relative (FX SEND of V1..V4, voice colour; same param as the SOUND right fader and MIXER fader A, which catch again after a turn); cols 5-8 dark |
 | Faders 1-5 | `bbd_time`, `bbd_feedback`, `master_send`, `master_threshold`, `master_amount` | soft takeover |
 | Faders 6-7 | — | dark |
 | Fader 8 | `master_volume` | soft takeover |

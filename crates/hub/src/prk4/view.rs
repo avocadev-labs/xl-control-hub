@@ -64,7 +64,9 @@ fn controls() -> impl Iterator<Item = ControlId> {
 
 fn colour(page: usize, id: ControlId) -> Rgb {
     match page {
-        MASTER => MASTER_COLOUR,
+        MASTER => mapping::target(page, id, false)
+            .and_then(|t| mapping::voice_of_param(t.param()))
+            .map_or(MASTER_COLOUR, |v| VOICE_COLOURS[v]),
         SEQ if !matches!(id, ControlId::Fader(_)) => SEQ_COLOUR,
         MOD if matches!(id, ControlId::Fader(_) | ControlId::Button { row: 1, col: 0..=2 }) => LFO_COLOUR,
         _ => mapping::voice_of(id).filter(|v| *v < VOICES).map_or(Rgb::WHITE, |v| VOICE_COLOURS[v]),

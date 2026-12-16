@@ -29,13 +29,18 @@ fn knob(id: &str) -> Option<Target> {
 #[test]
 fn columns_map_to_voices_and_params() {
     assert_eq!(target(SOUND, enc(0, 0), false), knob("tune_1"));
-    assert_eq!(target(SOUND, enc(1, 0), false), knob("decay_1"));
-    assert_eq!(target(SOUND, enc(2, 0), false), knob("p1_1"));
-    assert_eq!(target(SOUND, enc(0, 1), false), knob("p2_1"));
-    assert_eq!(target(SOUND, enc(1, 3), false), knob("drive_2"));
-    assert_eq!(target(SOUND, enc(2, 7), true), knob("send_4"));
-    assert_eq!(target(SOUND, ControlId::Fader(4), false), knob("cut_3"));
-    assert_eq!(target(SOUND, ControlId::Fader(7), false), knob("level_4"));
+    assert_eq!(target(SOUND, enc(0, 1), false), knob("decay_1"));
+    assert_eq!(target(SOUND, enc(1, 0), false), knob("p1_1"));
+    assert_eq!(target(SOUND, enc(1, 1), false), knob("p2_1"));
+    assert_eq!(target(SOUND, enc(2, 0), false), knob("cut_1"));
+    assert_eq!(target(SOUND, enc(2, 3), false), knob("drive_2"));
+    assert_eq!(target(SOUND, enc(2, 7), true), knob("drive_4"));
+    // Brief v2: volume on the left fader of every voice, FX send on the right.
+    for voice in 0..4u8 {
+        let n = voice + 1;
+        assert_eq!(target(SOUND, ControlId::Fader(2 * voice), false), knob(&format!("level_{n}")));
+        assert_eq!(target(SOUND, ControlId::Fader(2 * voice + 1), false), knob(&format!("send_{n}")));
+    }
     assert_eq!(target(SOUND, btn(0, 2), false), Some(Target::Step("algo_2".into(), 1)));
     assert_eq!(target(SOUND, btn(0, 2), true), Some(Target::Step("algo_2".into(), -1)));
     assert_eq!(target(SOUND, btn(0, 5), false), Some(Target::Step("mode_3".into(), 1)));
@@ -191,7 +196,7 @@ fn fader_sends_nothing_until_caught_and_page_entry_sends_nothing() {
     let (mut profile, bridge, _) = profile_with_params();
     profile.enter(0);
     assert!(bridge.borrow_mut().take_sets().is_empty(), "no value on page entry");
-    let fader = |value: f32| InputEvent::Absolute { id: ControlId::Fader(1), value, raw: 0 };
+    let fader = |value: f32| InputEvent::Absolute { id: ControlId::Fader(0), value, raw: 0 };
     profile.handle(0, &fader(0.2));
     assert!(bridge.borrow_mut().take_sets().is_empty(), "not caught yet");
     profile.handle(0, &fader(0.9));
@@ -237,7 +242,7 @@ fn stale_value_after_own_set_does_not_snap_the_encoder_back() {
 }
 
 fn catch_level_at_half(profile: &mut Prk4Profile, bridge: &SharedBridge) {
-    let fader = |value: f32| InputEvent::Absolute { id: ControlId::Fader(1), value, raw: 0 };
+    let fader = |value: f32| InputEvent::Absolute { id: ControlId::Fader(0), value, raw: 0 };
     profile.handle(0, &fader(0.85));
     profile.handle(0, &fader(0.5));
     assert_eq!(bridge.borrow_mut().take_sets().last().map(|s| s.1), Some(0.5));
@@ -249,7 +254,7 @@ fn stale_changed_keeps_the_fader_caught() {
     catch_level_at_half(&mut profile, &bridge);
     bridge.borrow_mut().push(json!({"type": "changed", "id": "level_1", "value": 0.3}));
     profile.tick(now);
-    profile.handle(0, &InputEvent::Absolute { id: ControlId::Fader(1), value: 0.45, raw: 0 });
+    profile.handle(0, &InputEvent::Absolute { id: ControlId::Fader(0), value: 0.45, raw: 0 });
     assert_eq!(bridge.borrow_mut().take_sets(), vec![("level_1".to_string(), f64::from(0.45f32))]);
 }
 
@@ -260,7 +265,7 @@ fn matching_changed_confirms_and_asks_for_the_text() {
     bridge.borrow_mut().push(json!({"type": "changed", "id": "level_1", "value": 0.5}));
     profile.tick(now);
     assert_eq!(bridge.borrow_mut().take_gets(), vec!["level_1".to_string()]);
-    profile.handle(0, &InputEvent::Absolute { id: ControlId::Fader(1), value: 0.55, raw: 0 });
+    profile.handle(0, &InputEvent::Absolute { id: ControlId::Fader(0), value: 0.55, raw: 0 });
     assert_eq!(bridge.borrow_mut().take_sets().len(), 1, "echo keeps it caught");
 }
 
@@ -270,7 +275,7 @@ fn external_change_after_pending_timeout_releases_the_fader() {
     catch_level_at_half(&mut profile, &bridge);
     bridge.borrow_mut().push(json!({"type": "changed", "id": "level_1", "value": 0.2}));
     profile.tick(now + std::time::Duration::from_millis(250));
-    profile.handle(0, &InputEvent::Absolute { id: ControlId::Fader(1), value: 0.55, raw: 0 });
+    profile.handle(0, &InputEvent::Absolute { id: ControlId::Fader(0), value: 0.55, raw: 0 });
     assert!(bridge.borrow_mut().take_sets().is_empty(), "released: must catch 0.2 again");
 }
 
@@ -283,16 +288,16 @@ fn preset_within_the_pending_window_is_adopted_and_releases_the_fader() {
         {"id": "level_1", "name": "Level", "value": 0.2, "text": "0.20", "steps": null},
     ]}));
     profile.tick(now);
-    profile.handle(0, &InputEvent::Absolute { id: ControlId::Fader(1), value: 0.55, raw: 0 });
+    profile.handle(0, &InputEvent::Absolute { id: ControlId::Fader(0), value: 0.55, raw: 0 });
     assert!(bridge.borrow_mut().take_sets().is_empty(), "released: must catch 0.2 again");
-    profile.handle(0, &InputEvent::Absolute { id: ControlId::Fader(1), value: 0.15, raw: 0 });
+    profile.handle(0, &InputEvent::Absolute { id: ControlId::Fader(0), value: 0.15, raw: 0 });
     assert_eq!(bridge.borrow_mut().take_sets().len(), 1, "caught by crossing the preset value");
 }
 
 #[test]
 fn set_equal_to_the_current_value_is_not_sent_or_pending() {
     let (mut profile, bridge, now) = profile_with_params();
-    let fader = |value: f32| InputEvent::Absolute { id: ControlId::Fader(1), value, raw: 0 };
+    let fader = |value: f32| InputEvent::Absolute { id: ControlId::Fader(0), value, raw: 0 };
     profile.handle(0, &fader(0.8));
     assert!(bridge.borrow_mut().take_sets().is_empty(), "caught at the same value: nothing to send");
     bridge.borrow_mut().push(json!({"type": "changed", "id": "level_1", "value": 0.3}));

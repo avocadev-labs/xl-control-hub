@@ -29,6 +29,7 @@ Hub ↔ PRK-4 plugin instance, DECISIONS #3 and #6. Design, limits and security 
 | `preset` | `rev` | subscribed: state or preset loaded (re-read with `list`) |
 | `mutes` | `on`: [bool ×4] | subscribed: right after a `subscribe` reply, then whenever a voice mute changes (panel, Hub, state or preset load); optional, H3b |
 | `routes` | `routes`: [{`dest`: null or a voice param name, `depth`: 0..7} ×4] | subscribed: right after `mutes` on subscribe, then whenever a voice's LFO route changes (panel, Hub, state or preset load); optional, H5 |
+| `offsets` | `values`: [[f32 ×8 in `tune`,`decay`,`p1`,`p2`,`cut`,`drive`,`send`,`level` order, -1..1] ×4] | subscribed: right after `routes` on subscribe, then whenever an offset changes; optional, H7 |
 | `pattern` | `voice` (1..4), `track`: PRK-4 panel form {`len` 1..16, `dir` 0..3 FWD/BWD/PP/RND, `rate` 0..7 (`/8 /4 /2 /4/3 x1 x2 x3/2 x4`), `groove` 0..3 A/B/C/RND or 4 off, `shuffle` 0..15, `mute`, `solo`, `steps` [{`on`, `acc`, `prob`, `rat` 1..5, `cond` null or [a,b], `locks` null or {param: 0..1}, `swl`?} ×16]} | subscribed: one per voice after `routes` on subscribe, then for each voice whose row changes (any source); optional, H6a |
 | `playhead` | `pos`: [step 0..15 or -1 stopped ×4] | subscribed: after the `pattern`s on subscribe, then whenever a playhead moves (at most ~30 Hz); optional, H6a |
 
@@ -45,6 +46,8 @@ Replies come in request order; `changed`/`preset` may arrive between them.
 | `route` | `voice` (1..4), `dest` (`null` = off, or `tune`/`decay`/`p1`/`p2`/`cut`/`drive`/`send`/`level`), `depth` (0..7 → 0.1..0.8): the voice's LFO route, saved with the pattern (no host param); unknown dest or depth is `bad request: ...`; replies `ok` (optional, H5) |
 | `step` | `voice` (1..4), `step` (1..16), any of `on`, `accent`, `prob` (1/0.9/0.5/0.25/0.1), `ratchet` (1..5), `cond` ([a,b], 1 ≤ a < b ≤ 8, or null), `lock` {`param`: voice param name, `value`: 0..1 or null}: panel rules (off resets the step, accent turns it on, chance < 1 clears odds, odds set chance 1); any invalid field is `bad request: ...` and nothing changes; replies `ok` (optional, H6a) |
 | `track` | `voice` (1..4), any of `len`, `dir`, `rate`, `groove`, `shuffle` (ranges as in `pattern`); replies `ok` (optional, H6a) |
+| `offset` | `voice` (1..4), `param` (voice param name), `value` (-1..1, absolute): temporary offset PRK-4 adds after locks and LFO, clamped 0..1; not a host param, never saved, cleared on state load; out of range is `bad request: ...`; replies `ok` (optional, H7, PRK-4 DECISIONS §43) |
+| `offset_reset` | `voice` (1..4, or `null`/absent = all): clear offsets; replies `ok` (optional, H7) |
 | `trig` | `voice` (1..4), `velocity` (above 0 up to 1, default 1; 0 or less is `bad request: ...`, as MIDI velocity 0 is a note-off; accent at the MIDI note-on threshold): hit the voice now; replies `ok` (optional, H3b) |
 
 `mute` and `trig` are optional v1 additions (protocol stays v1). An older PRK-4 answers them
@@ -53,7 +56,8 @@ MUTE/TRIG/SOLO buttons stay dark there. Both reply `busy` when PRK-4's audio que
 `route` (H5) works the same way: the Hub's DEST/DEPTH controls stay dark until a `routes` event,
 and `busy`, an error or no echo within 1 s reverts them to the last reported route.
 `step`/`track` (H6a, PRK-4 DECISIONS §41) likewise: the SEQ page is dark until all four `pattern`
-events arrived. There is no transport request (the host owns PLAY), so the Hub's PLAY stays dark.
+events arrived. `offset`/`offset_reset` (H7): the PERFORM page is dark until an `offsets` event.
+There is no transport request (the host owns PLAY), so the Hub's PLAY stays dark.
 
 ## Values and ids
 - `id` = the nih-plug parameter id, frozen in PRK-4 `tests/snapshots/param_ids.txt` (e.g. `tune_1`).

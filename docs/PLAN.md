@@ -25,7 +25,7 @@ Run mode: auto
       MUTE, TRIG, SOLO left unassigned (no PRK-4 mute param, no link trigger): see H3b.
 - [x] H3b. MUTE, SOLO (Hub-side) and TRIG on the SOUND page. No `mute_n` params: PRK-4's existing
       pattern mute via optional link v1 `mute` request + `mutes` event, and a `trig` request (PRK-4
-      DECISIONS §37; docs/MIDI_CHART.md, docs/LINK_PROTOCOL.md).
+      DECISIONS §38; docs/MIDI_CHART.md, docs/LINK_PROTOCOL.md).
 - [ ] H4. MIXER page + Hub-side SOLO (mutes others, restores). No pan (PRK-4 is mono).
 - [ ] H5. MOD page: LFO on/rate/level/wave/sync; destination only once confirmed in `prk4-engine`.
 - [ ] H6. SEQ page: 16 steps of selected voice, playhead, step hold + encoder = step lock

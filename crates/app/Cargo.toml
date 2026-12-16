@@ -14,6 +14,8 @@ ctrlc.workspace = true
 tao = "0.37"
 wry = "0.57"
 tray-icon = "0.25"
+# Native save/open panels for settings export/import (same crate PRK-4 uses; DECISIONS #11).
+rfd = "0.18"
 
 [lints]
 workspace = true

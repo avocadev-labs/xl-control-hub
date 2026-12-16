@@ -7,7 +7,8 @@
 //! rewrites `choice.json` (without `hub.lock`) and exits; the running hub re-reads that file every
 //! second and applies a changed, valid choice. A remembered hand-back is applied before the first
 //! tick, so the hub never opens the ports Live owns. The hub holds `hub.lock` for its lifetime so
-//! AVOCADO DRUMS leaves the controller alone (DECISIONS #7, #9).
+//! AVOCADO DRUMS leaves the controller alone (DECISIONS #7, #9). `--export <path>` / `--import <path>`
+//! write or apply a settings file (DECISIONS #11); like `--pick` they need no `hub.lock`.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,14 +16,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use xl_control_hub::choice;
 use xl_control_hub::lock::{HubLock, support_dir};
 use xl_control_hub::session::{self, SessionIo};
+use xl_control_hub::settings;
 
-const USAGE: &str = "usage: xl-control-hub [--pick auto|drums|ableton|generic|prk4:<pid>-<instance>]";
+const USAGE: &str = "usage: xl-control-hub [--pick auto|drums|ableton|generic|prk4:<pid>-<instance> | --export <path> | --import <path>]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         [] => {}
         ["--pick", arg] => pick_and_exit(arg),
+        ["--export", path] => exit_with(export(std::path::Path::new(path))),
+        ["--import", path] => exit_with(import(std::path::Path::new(path))),
         _ => {
             eprintln!("{USAGE}");
             std::process::exit(2);
@@ -91,6 +95,43 @@ fn pick_and_exit(arg: &str) -> ! {
         }
         Err(e) => {
             eprintln!("xl-control-hub: cannot save the instrument choice: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// The support folder, or an error naming what needs it.
+fn settings_dir() -> Result<std::path::PathBuf, String> {
+    support_dir().ok_or_else(|| "no HOME, so no settings folder".into())
+}
+
+/// `--export`: writes the current settings to `path`.
+fn export(path: &std::path::Path) -> Result<String, String> {
+    settings::write_file(path, &settings::current(&settings_dir()?))?;
+    Ok(format!("settings exported to {}", path.display()))
+}
+
+/// `--import`: validates `path`, prints what changes, and applies it (a running hub follows within a second).
+fn import(path: &std::path::Path) -> Result<String, String> {
+    let dir = settings_dir()?;
+    let new = settings::read_file(path)?;
+    let changes = settings::changes(&settings::current(&dir), &new);
+    if changes.is_empty() {
+        return Ok("settings imported: nothing changes".into());
+    }
+    settings::apply(&dir, &new)?;
+    Ok(format!("settings imported:\n  {}", changes.join("\n  ")))
+}
+
+/// Prints the outcome and exits (1 on error).
+fn exit_with(result: Result<String, String>) -> ! {
+    match result {
+        Ok(line) => {
+            println!("{line}");
+            std::process::exit(0);
+        }
+        Err(e) => {
+            eprintln!("xl-control-hub: {e}");
             std::process::exit(1);
         }
     }

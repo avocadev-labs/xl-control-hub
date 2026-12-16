@@ -1,0 +1,102 @@
+//! Settings import/export (H10c): one versioned JSON file with the Hub's user settings, so a setup
+//! moves between Macs. Today the only user setting is the instrument choice (`choice.json`); mappings
+//! are compiled in, so they are not part of it (docs/DECISIONS.md #11). Imports are validated strictly
+//! (format, schema, size, known keys, the choice through `choice::parse_pick`) before anything is written.
+
+use std::io::Read;
+use std::path::Path;
+
+use serde_json::{Map, Value, json};
+
+use crate::choice::{self, Target};
+
+/// Value of the `format` key, so an unrelated JSON file is refused.
+pub const FORMAT: &str = "xl-control-hub-settings";
+/// Schema this build reads and writes. A newer one is refused (fields it does not know).
+pub const SCHEMA: u64 = 1;
+/// Largest settings file accepted (bytes); a real one is under 200.
+pub const MAX_FILE: u64 = 4096;
+/// Longest `app_version` string accepted.
+const MAX_VERSION_LEN: usize = 32;
+/// Every key schema 1 knows; anything else is refused.
+const KEYS: [&str; 4] = ["format", "schema", "app_version", "choice"];
+
+/// The user settings a file carries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settings {
+    /// The instrument choice (`None` = automatic).
+    pub choice: Option<Target>,
+}
+
+/// The export file contents for `settings` (pretty JSON, newline-terminated).
+pub fn to_json(settings: &Settings) -> String {
+    let value = json!({
+        "format": FORMAT,
+        "schema": SCHEMA,
+        "app_version": env!("CARGO_PKG_VERSION"),
+        "choice": choice::pick_arg(settings.choice.as_ref()),
+    });
+    format!("{}\n", serde_json::to_string_pretty(&value).unwrap_or_default())
+}
+
+/// Validates an import file's contents.
+pub fn parse(text: &str) -> Result<Settings, String> {
+    if text.len() as u64 > MAX_FILE {
+        return Err(format!("file too large ({} bytes, at most {MAX_FILE})", text.len()));
+    }
+    let value: Value = serde_json::from_str(text).map_err(|e| format!("not JSON: {e}"))?;
+    let object = value.as_object().ok_or("not a JSON object")?;
+    if let Some(key) = object.keys().find(|k| !KEYS.contains(&k.as_str())) {
+        return Err(format!("unknown key {key:?}"));
+    }
+    if string(object, "format")? != FORMAT {
+        return Err("not an XL Control Hub settings file".into());
+    }
+    match object.get("schema").and_then(Value::as_u64) {
+        Some(SCHEMA) => {}
+        Some(other) => return Err(format!("schema {other} is not supported (this Hub reads {SCHEMA})")),
+        None => return Err("missing or invalid \"schema\"".into()),
+    }
+    if string(object, "app_version")?.len() > MAX_VERSION_LEN {
+        return Err("\"app_version\" too long".into());
+    }
+    let choice = choice::parse_pick(string(object, "choice")?)?;
+    Ok(Settings { choice })
+}
+
+fn string<'a>(object: &'a Map<String, Value>, key: &str) -> Result<&'a str, String> {
+    object.get(key).and_then(Value::as_str).ok_or_else(|| format!("missing or invalid {key:?}"))
+}
+
+/// The settings now in the support folder `dir`.
+pub fn current(dir: &Path) -> Settings {
+    Settings { choice: choice::load(dir) }
+}
+
+/// One line per setting that `new` would change compared to `old`; empty when nothing changes.
+pub fn changes(old: &Settings, new: &Settings) -> Vec<String> {
+    if old.choice == new.choice {
+        return Vec::new();
+    }
+    let arg = |c: &Option<Target>| choice::pick_arg(c.as_ref());
+    vec![format!("instrument: {} -> {}", arg(&old.choice), arg(&new.choice))]
+}
+
+/// Reads and validates an import file, refusing anything over [`MAX_FILE`] without reading it all.
+pub fn read_file(path: &Path) -> Result<Settings, String> {
+    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut text = String::new();
+    file.take(MAX_FILE + 1).read_to_string(&mut text).map_err(|e| format!("{}: {e}", path.display()))?;
+    parse(&text)
+}
+
+/// Writes the export file for `settings` to `path`.
+pub fn write_file(path: &Path, settings: &Settings) -> Result<(), String> {
+    std::fs::write(path, to_json(settings)).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Applies imported settings to `dir`: `choice.json` is written atomically (`choice::save`), so a
+/// running Hub picks it up through its `ChoiceWatcher` within a second.
+pub fn apply(dir: &Path, settings: &Settings) -> Result<(), String> {
+    choice::save(dir, settings.choice.as_ref())
+}

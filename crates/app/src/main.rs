@@ -19,9 +19,9 @@ fn main() {
     if let Err(e) = ctrlc::set_handler(move || flag.store(false, Ordering::SeqCst)) {
         fail(&format!("cannot install the quit handler: {e}"));
     }
-    let hub = hub_thread::spawn(dir, Arc::clone(&running))
+    let hub = hub_thread::spawn(dir.clone(), Arc::clone(&running))
         .unwrap_or_else(|e| fail(&format!("cannot start the hub thread: {e}")));
-    shell::run(hub, running, lock)
+    shell::run(hub, running, lock, dir)
 }
 
 fn fail(message: &str) -> ! {

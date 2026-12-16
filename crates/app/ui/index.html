@@ -77,6 +77,7 @@ canvas{image-rendering:pixelated;width:256px;height:128px;display:block}
       <div class="panel"><h3>Behaviour</h3>Encoders relative; faders use soft takeover (the OLED shows ▲/▼ until caught). Only changed LEDs and screen frames are sent. Page switches never send values.</div>
       <div class="panel"><h3>Diagnostics</h3><div id="diag"></div><h3 style="margin-top:8px">Errors</h3><div class="log" id="errors"></div><h3 style="margin-top:8px">Log</h3><div class="log" id="log"></div></div>
       <div class="panel"><h3>Restore defaults</h3>Forgets the remembered instrument (choice.json); the Hub goes back to automatic.<div class="row" style="margin-top:8px" id="restore"></div></div>
+      <div class="panel"><h3>Settings file</h3>Moves the instrument choice to another Mac (one JSON file; mappings are built in).<div class="row" style="margin-top:8px"><button class="plain" data-msg="exportSettings">Export settings…</button><button class="plain" data-msg="importSettings">Import settings…</button></div><div id="import"></div></div>
       <div class="row"><button class="plain" data-msg="hide">Hide window</button><button class="plain" data-msg="quit">Quit (hands the controller back)</button></div>
     </div>
   </div>
@@ -94,7 +95,7 @@ const NOTES = [
   'Global page, not split in four. BBD delay, master send, compressor threshold and amount, master volume.'
 ];
 const map = window.HUB_MAPPING || {pages: []};
-const ui = {page: null, shift: false, confirm: false, data: null, sel: ''};
+const ui = {page: null, shift: false, confirm: false, data: null, sel: '', import: null};
 const $ = id => document.getElementById(id);
 const send = msg => window.ipc && window.ipc.postMessage(JSON.stringify(msg));
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
@@ -231,9 +232,22 @@ function renderDiag() {
   }
 }
 
+function renderImport() {
+  const box = $('import'); box.replaceChildren(); const i = ui.import;
+  if (!i) return;
+  if (i.error) { box.append(el('div', 'log', 'Import failed: ' + i.error)); return; }
+  box.append(el('div', '', 'Import ' + i.path + ' changes:'));
+  i.changes.forEach(c => box.append(el('div', '', '· ' + c)));
+  const row = el('div', 'row');
+  const yes = el('button', 'danger', 'Apply'); yes.onclick = () => { ui.import = null; send({type: 'importApply', confirm: true}); renderImport(); };
+  const no = el('button', 'plain', 'Cancel'); no.onclick = () => { ui.import = null; send({type: 'importCancel'}); renderImport(); };
+  row.append(yes, no); box.append(row);
+}
+
 function render() { renderStatus(); renderTabs(); renderVoices(); renderGrid(); renderOled(); renderDiag(); $('sel').textContent = ui.sel; }
 
 window.hubUpdate = data => { ui.data = data; render(); };
+window.hubImport = info => { ui.import = info; renderImport(); };
 render();
 </script>
 </body>

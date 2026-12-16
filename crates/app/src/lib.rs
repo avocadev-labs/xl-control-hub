@@ -6,4 +6,5 @@ pub mod hub_thread;
 pub mod ipc;
 pub mod menu;
 pub mod quit;
+pub mod settings_dialog;
 pub mod view;

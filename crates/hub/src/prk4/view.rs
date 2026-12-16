@@ -10,6 +10,7 @@ use super::mapping::{
 };
 use super::perform::{self, PerformControl};
 use super::routes::DESTS;
+use super::seq;
 
 /// Encoder rows, button rows and columns of the Launch Control XL 3.
 pub const ENCODER_ROWS: u8 = 3;
@@ -20,9 +21,6 @@ pub const COLUMNS: u8 = 8;
 
 /// SEQ page colour (the menu colour in MIDI_CHART.md).
 pub const SEQ_COLOUR: Rgb = Rgb(0x5f, 0xd3, 0x8a);
-
-/// SEQ encoder row 2 settings, by column (`seq::SETTINGS` order).
-const SEQ_SETTINGS: [&str; 6] = ["LEN", "SHUFFLE", "GROOVE", "DIVIDE", "MULTIPLY", "PLAY MODE"];
 
 /// What one control does: a short label and the colour it belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,7 +129,7 @@ fn seq_label(id: ControlId, shift: bool) -> Option<String> {
             Some(if shift { format!("ACCENT {step}") } else { format!("STEP {step}") })
         }
         ControlId::Encoder { row: 0, col } => DESTS.get(usize::from(col)).map(|d| mapping::label(d).to_owned()),
-        ControlId::Encoder { row: 1, col } => SEQ_SETTINGS.get(usize::from(col)).map(|s| (*s).to_owned()),
+        ControlId::Encoder { row: 1, col } => seq::SETTINGS.get(usize::from(col)).map(|s| s.name().to_owned()),
         _ => None,
     }
 }

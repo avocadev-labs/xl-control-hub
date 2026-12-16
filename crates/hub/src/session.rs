@@ -4,6 +4,7 @@
 //! for status lines, commands (picks from the app) and snapshots (what the app window shows).
 
 use std::cell::RefCell;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -50,6 +51,18 @@ pub trait SessionIo {
     }
     /// The latest state, at most every `config::SNAPSHOT_PERIOD`.
     fn publish(&mut self, _snapshot: Snapshot) {}
+    /// A line about the session itself (waiting for AVOCADO DRUMS to let go); the CLI prefixes it.
+    fn notice(&mut self, line: &str) {
+        self.status(line);
+    }
+    /// The session is up and waits for the controller.
+    fn ready(&mut self) {
+        self.status("waiting for the Launch Control XL 3");
+    }
+    /// A failed reply from the PRK-4 link (`link: <reason>`); the CLI keeps it on stdout.
+    fn link_error(&mut self, line: &str) {
+        self.error(line);
+    }
 }
 
 /// What the PRK-4 link last reported: the instances and the picked one.
@@ -71,7 +84,7 @@ pub fn run(dir: &Path, running: &AtomicBool, io: &mut dyn SessionIo) {
         running,
         DRUMS_RELEASE_WARN,
         DRUMS_RELEASE_POLL,
-        |line| io.status(line),
+        |line| io.notice(line),
     );
     if released {
         Session::new(dir, io).run(running, io);
@@ -118,10 +131,21 @@ impl Session {
         Self { dir: dir.to_owned(), hub, drums, bridge, link, choice, watcher, links: Links::default() }
     }
 
+    /// Runs the loop, then hands the device back, also when the loop panicked (the panic is resumed
+    /// afterwards so the host still sees it).
     fn run(mut self, running: &AtomicBool, io: &mut dyn SessionIo) {
+        let result = panic::catch_unwind(AssertUnwindSafe(|| self.control_loop(running, io)));
+        self.hub.shutdown();
+        self.hub.take_status().iter().for_each(|line| io.status(line));
+        if let Err(payload) = result {
+            panic::resume_unwind(payload);
+        }
+    }
+
+    fn control_loop(&mut self, running: &AtomicBool, io: &mut dyn SessionIo) {
         let mut next_choice_poll = Instant::now() + CHOICE_POLL;
         let mut next_snapshot = Instant::now();
-        io.status("waiting for the Launch Control XL 3");
+        io.ready();
         while running.load(Ordering::SeqCst) {
             self.hub.tick(Instant::now());
             self.hub.take_status().iter().for_each(|line| io.status(line));
@@ -151,8 +175,6 @@ impl Session {
             self.apply(&route);
             std::thread::sleep(LOOP_PERIOD);
         }
-        self.hub.shutdown();
-        self.hub.take_status().iter().for_each(|line| io.status(line));
     }
 
     fn route(&mut self) -> choice::Route {
@@ -211,7 +233,7 @@ fn poll_link(link: &LinkService, bridge: &SharedBridge, links: &mut Links, io: &
             }
             LinkUpdate::Connected => bridge.borrow_mut().reconnected(),
             LinkUpdate::Reply(Ok(frame)) | LinkUpdate::Event(frame) => bridge.borrow_mut().push(frame),
-            LinkUpdate::Reply(Err(e)) => io.error(&format!("link: {e}")),
+            LinkUpdate::Reply(Err(e)) => io.link_error(&format!("link: {e}")),
         }
     }
     let mut bridge = bridge.borrow_mut();

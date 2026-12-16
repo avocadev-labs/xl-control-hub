@@ -45,7 +45,6 @@ fn main() {
             std::process::exit(1);
         }
     };
-    println!("xl-control-hub: Ctrl-C to quit");
     session::run(&dir, &running, &mut Stdout);
 }
 
@@ -59,6 +58,18 @@ impl SessionIo for Stdout {
 
     fn error(&mut self, line: &str) {
         eprintln!("xl-control-hub: {line}");
+    }
+
+    fn notice(&mut self, line: &str) {
+        println!("xl-control-hub: {line}");
+    }
+
+    fn ready(&mut self) {
+        println!("xl-control-hub: waiting for the Launch Control XL 3 (Ctrl-C to quit)");
+    }
+
+    fn link_error(&mut self, line: &str) {
+        println!("{line}");
     }
 }
 

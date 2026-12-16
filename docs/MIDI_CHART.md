@@ -43,8 +43,11 @@ automation and preset loads update LEDs, the OLED and fader targets. Nothing is 
 
 Stepped params (ALGO, MODE, VCF) step through PRK-4's `steps` (positions = steps + 1) and wrap at
 the ends: forward from the last position goes to the first, SHIFT back from the first to the last.
-Touching or moving a control shows voice, parameter and PRK-4's `text` on the OLED for 1.5 s; the
-page name shows for 1 s on page entry. Knob traffic is coalesced: at most one pending `set` per
+OLED (H12): home screen `PRK-4` / `01 SOUND` / info line (`NO LINK` until PRK-4 sent its params,
+then `V1  V2  V3  V4` with muted voices as `--`; on SEQ the SEQ status). BPM and kit are not on the
+link yet, so they are not shown. Page entry pops up `PAGE n/6` for 1 s. Touching or moving a control
+shows `V1 KICK` (V2 TOM, V3 SNARE, V4 HAT; `GLOBAL` for global params), the parameter and PRK-4's
+`text`; it stays while touched and for 1.5 s after release or the last move, then home returns. Knob traffic is coalesced: at most one pending `set` per
 param (latest value wins) on the link thread. A set equal to the current value is not sent.
 While you keep turning or moving a control you own it: automation on that same parameter is
 ignored until ~200 ms after you stop. A preset load clears this and its values are taken at once.

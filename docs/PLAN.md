@@ -54,13 +54,14 @@ order stay SOUND, MIXER, MOD, SEQ, PERFORM, MASTER FX.
 - [x] H11. SOUND layout + voice colours + MASTER FX voice sends: per voice TUNE | DECAY, P1 | P2,
       CUTOFF | DRIVE; left fader VOLUME, right fader FX SEND; buttons unchanged; V1 red, V2 orange,
       V3 purple, V4 cyan; `send_1..4` on MASTER FX encoder row 3 cols 1-4 (DECISIONS #12).
-- [ ] H12. OLED home screen (PRK-4 / NN PAGE / BPM | KIT); page pop-up "PAGE n/6"; a touch shows the
-      voice line "V1 KICK" + name + value, holds, then returns home.
-- [ ] H13. Bitmap graphics set (logo, value bars, bipolar, filter icons, algo, page dots, seq position,
-      mute overview, mini waveforms; text fallback).
-- [ ] H14. SEQ settings PRK-4 really has (tempo/shuffle/length/direction — verify first; needs a
-      PRK-4 link change).
-- [ ] H15. DFAM Companion profile (needs a link in DfamCompanion).
+- [x] H12: OLED home screen + page pop-up + touch info
+- [ ] H13: MOD hold gesture on Solo/Arm
+- [ ] H14: CONTROL ALL on Mute/Select
+- [ ] H15: PERFORM macros M1-M7 with ASSIGN, plus M8 scene A/B morph
+- [ ] H16: SEQ step copy/paste/clear/undo gestures
+- [ ] H17: OLED bitmap graphics with text fallback
+- [ ] H18: PRK-4 link additions (BPM/kit, transport, P1/P2 names per algorithm, BBD/master offsets); this is in the prk4 repo
+- [ ] H19: DFAM Companion profile
 
 ## Out of scope for now
 Mapping editor GUI beyond JSON + MIDI Learn; Windows.

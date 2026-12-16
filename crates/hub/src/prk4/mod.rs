@@ -9,6 +9,7 @@ pub mod offsets;
 pub mod pending;
 pub mod perform;
 pub mod routes;
+pub mod screen;
 pub mod seq;
 pub mod seq_page;
 pub mod view;
@@ -18,11 +19,11 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 
-use avocado_display::canvas::{Canvas, Ink};
+use avocado_display::canvas::Canvas;
 use avocado_hal::{Bitmap, ControlId, InputEvent, Nav, Rgb};
 use serde_json::{Value, json};
 
-use crate::config::{OLED_OVERLAY_HOLD, PAGE_BANNER_HOLD, PRK4_PENDING_SET, TRIG_FLASH};
+use crate::config::{OLED_OVERLAY_HOLD, PAGE_BANNER_HOLD, PRK4_PENDING_SET, TOUCH_STALE, TRIG_FLASH};
 use crate::profile::{Action, Profile};
 use mapping::{
     LFO_COLOUR, MASTER_COLOUR, MasterButton, PAGES, PERFORM, RouteControl, SEQ, Takeover, Target, VOICE_COLOURS,
@@ -34,6 +35,7 @@ use offsets::OffsetState;
 use pending::Reported;
 use perform::{Offsets, PerformControl};
 use routes::Route;
+use screen::Screen;
 use seq_page::SeqPage;
 
 /// Link values this close to a pending set count as its echo (one encoder step is 1/128).
@@ -127,7 +129,12 @@ pub struct Prk4Profile {
     page: usize,
     shift: bool,
     now: Option<Instant>,
-    overlay: Option<(ControlId, String, Instant)>,
+    /// The control shown on the OLED, its param, and until when (`None` while it is touched).
+    overlay: Option<(ControlId, String, Option<Instant>)>,
+    /// The encoder or fader being touched.
+    touched: Option<ControlId>,
+    /// Last touch or move of `touched`; a lost touch-off must not pin the overlay forever.
+    touched_at: Option<Instant>,
     /// A text overlay ("V2 MUTE ON") and until when it shows.
     message: Option<(String, Instant)>,
     mutes: MuteState,
@@ -153,6 +160,8 @@ impl Prk4Profile {
             shift: false,
             now: None,
             overlay: None,
+            touched: None,
+            touched_at: None,
             message: None,
             mutes: MuteState::default(),
             routes: Reported::default(),
@@ -298,8 +307,12 @@ impl Prk4Profile {
 
     fn show(&mut self, control: ControlId, param: &str) {
         if let Some(now) = self.now {
-            self.overlay = Some((control, param.to_owned(), now + OLED_OVERLAY_HOLD));
+            let until = (self.touched != Some(control)).then_some(now + OLED_OVERLAY_HOLD);
+            self.overlay = Some((control, param.to_owned(), until));
             self.message = None;
+            if self.touched == Some(control) {
+                self.touched_at = Some(now);
+            }
         }
     }
 
@@ -642,24 +655,51 @@ impl Prk4Profile {
         }
     }
 
-    fn draw_overlay(&self, canvas: &mut Canvas<'_>, control: ControlId, id: &str) {
+    /// Touch released: the control stays on screen for `OLED_OVERLAY_HOLD`, then home returns.
+    fn on_release(&mut self, control: ControlId) {
+        if self.touched == Some(control) {
+            self.touched = None;
+        }
+        if let (Some((shown, _, until)), Some(now)) = (self.overlay.as_mut(), self.now)
+            && *shown == control
+        {
+            *until = Some(now + OLED_OVERLAY_HOLD);
+        }
+    }
+
+    fn control_screen(&self, control: ControlId, id: &str) -> Screen {
         let voice = match control {
             ControlId::Fader(col) if self.page == SEQ => Some(usize::from(col)),
             _ => voice_of_param(id).or_else(|| voice_of(control)),
         };
         let title = match voice {
-            Some(v) if !is_global(id) => format!("V{} {}", v + 1, label(id)),
-            _ => label(id).to_owned(),
+            Some(v) if !is_global(id) && v < VOICES => screen::voice_title(v),
+            _ => "GLOBAL".to_owned(),
         };
-        canvas.text(0, 0, &title, 1, Ink::On);
         let param = self.params.get(id).cloned().unwrap_or_default();
-        canvas.text_centered(22, &param.shown(), 2, Ink::On);
         let hint = match control {
             ControlId::Fader(col) => self.faders.get(usize::from(col)).and_then(|t| t.hint(param.value)),
             _ => None,
         };
-        if let Some(up) = hint {
-            draw_arrow(canvas, 64, 54, up);
+        Screen::Control { title, param: label(id).to_owned(), value: param.shown(), hint }
+    }
+
+    /// What the OLED shows on `page` now (H12): message, control, page pop-up, or home.
+    pub fn screen(&self, page: usize) -> Screen {
+        if let Some((text, _)) = &self.message {
+            Screen::Message(text.clone())
+        } else if let Some((control, id, _)) = &self.overlay {
+            self.control_screen(*control, id)
+        } else if self.banner_until.zip(self.now).is_some_and(|(until, now)| now < until) {
+            Screen::Banner(screen::page_banner(page))
+        } else {
+            let info = if page == SEQ {
+                self.seq_title()
+            } else {
+                let muted = self.mutes.known().then(|| std::array::from_fn(|v| self.mutes.muted(v)));
+                screen::home_info(!self.params.is_empty(), muted)
+            };
+            Screen::Home { title: screen::page_title(page), info }
         }
     }
 }
@@ -680,14 +720,6 @@ fn flags(value: &Value) -> Option<Flags> {
     Some(out)
 }
 
-/// A filled 9 px wide, 5 px high triangle at (`cx`, `cy`): ▲ when `up`, ▼ otherwise.
-fn draw_arrow(canvas: &mut Canvas<'_>, cx: i32, cy: i32, up: bool) {
-    for row in 0..5 {
-        let y = if up { cy - 2 + row } else { cy + 2 - row };
-        canvas.hline(cx - row, cx + row, y, Ink::On);
-    }
-}
-
 impl Profile for Prk4Profile {
     fn name(&self) -> &str {
         "PRK-4"
@@ -701,6 +733,8 @@ impl Profile for Prk4Profile {
         self.page = page;
         self.faders.iter_mut().for_each(Takeover::reset);
         self.overlay = None;
+        self.touched = None;
+        self.touched_at = None;
         // RECORD is a SEQ page mode: any page change (or profile switch) turns it off.
         self.seq.disarm();
         self.banner_until = self.now.map(|now| now + PAGE_BANNER_HOLD);
@@ -727,7 +761,12 @@ impl Profile for Prk4Profile {
             self.offsets_moved();
         }
         self.seq.expire(now);
-        if self.overlay.as_ref().is_some_and(|(_, _, until)| now >= *until) {
+        if self.touched_at.is_some_and(|at| now.duration_since(at) >= TOUCH_STALE) {
+            self.touched = None;
+            self.touched_at = None;
+            self.overlay = None;
+        }
+        if self.overlay.as_ref().is_some_and(|(_, _, until)| until.is_some_and(|u| now >= u)) {
             self.overlay = None;
         }
         if self.message.as_ref().is_some_and(|(_, until)| now >= *until) {
@@ -752,10 +791,13 @@ impl Profile for Prk4Profile {
                 }
             }
             InputEvent::Touched { id, on: true } => {
+                self.touched = Some(id);
+                self.touched_at = self.now;
                 if let Some(t) = target(page, id, false) {
                     self.show(id, t.param());
                 }
             }
+            InputEvent::Touched { id, on: false } => self.on_release(id),
             InputEvent::Relative { .. } | InputEvent::Absolute { .. } => self.on_value_input(event),
             _ => {}
         }
@@ -773,20 +815,6 @@ impl Profile for Prk4Profile {
     }
 
     fn draw(&self, page: usize, bitmap: &mut Bitmap) {
-        let mut canvas = Canvas::new(bitmap);
-        let now = self.now;
-        if let Some((text, _)) = &self.message {
-            // Scale 2 fits 10 characters across the 128 px OLED.
-            let scale = if text.chars().count() <= 10 { 2 } else { 1 };
-            canvas.text_centered(24, text, scale, Ink::On);
-        } else if let Some((control, id, _)) = &self.overlay {
-            self.draw_overlay(&mut canvas, *control, id);
-        } else if self.banner_until.zip(now).is_some_and(|(until, now)| now < until) {
-            canvas.text_centered(24, PAGES[page], 2, Ink::On);
-        } else {
-            canvas.text(0, 0, &format!("PRK-4 {}", PAGES[page]), 1, Ink::On);
-            let body = if page == SEQ { self.seq_title() } else { "V1  V2  V3  V4".to_owned() };
-            canvas.text_centered(28, &body, 1, Ink::On);
-        }
+        self.screen(page).draw(&mut Canvas::new(bitmap));
     }
 }

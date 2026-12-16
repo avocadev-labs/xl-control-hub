@@ -32,7 +32,8 @@ Run mode: auto
 - [x] H6a. SEQ page, steps + locks (approved mock-up 2026-12-16): 16 steps of the selected voice, accent,
       playhead, held-step locks/CHANCE/RATCHET/ODDS, LEN/SHUFFLE/GROOVE/DIVIDE/MULTIPLY/PLAY MODE, level
       faders, over link `step`/`track`/`pattern`/`playhead` (PRK-4 DECISIONS §41). PLAY dark (host transport).
-- [ ] H6b. SEQ page RECORD pads (mock-up tab "Proposed · RECORD").
+- [x] H6b. SEQ page RECORD pads (mock-up tab "Proposed · RECORD"): column-pair hit/accent pads send `trig`
+      and, while PRK-4 plays, write onto the playhead step (panel recordHit); row-1 turns lock the playing trig.
 - [ ] H7. PERFORM page: temporary offsets layer + RESET (never written to the preset).
 - [ ] H8. MASTER FX page: BBD (time, feedback, rate, depth, dark, long), send, comp threshold/amount, volume.
 - [ ] H9. AVOCADO DRUMS profile over its existing TCP link; AVOCADO DRUMS stops opening the LCXL3 itself

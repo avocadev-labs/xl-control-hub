@@ -101,7 +101,7 @@ within 1 s (the same pending logic as mutes, `prk4/pending.rs`).
 ## PRK-4 · SEQ
 
 Page 4 (Page ▸ from MOD; menu colour #5fd38a). Approved mock-up (2026-12-16):
-https://claude.ai/artifact/EXgr18uS1TDF4JopyBWsJi (tabs "steps" and "hold a step"; RECORD is H6b).
+https://claude.ai/artifact/EXgr18uS1TDF4JopyBWsJi (tabs "steps", "hold a step" and "RECORD").
 Steps live in PRK-4's saved pattern (link `step` / `track` / `pattern` / `playhead`, not host params).
 
 | Control | Behaviour |
@@ -113,8 +113,21 @@ Steps live in PRK-4's saved pattern (link `step` / `track` / `pattern` / `playhe
 | Encoder row 2, cols 1-3 (held) | CHANCE 100/90/50/25/10 %, RATCHET 1-5, ODDS off/1:2/1:3/1:4/1:8/2:3/3:4/4:5/7:8 (the panel's ODDS1/ODDS2). Setting a chance turns the trig on (like the panel); chance below 100 % clears odds; odds set chance to 100 % |
 | Encoder row 3 | dark |
 | Faders 1-4 | `level_1`..`level_4`, soft takeover; faders 5-8 dark |
+| RECORD | toggles record (lit red; OLED `REC V2  STEP 7`, the selected voice's playing step). Off on leaving the page, on a profile switch and on reconnect. Needs the pattern (dark before) |
 | PLAY | dark: PRK-4's transport belongs to the host (standalone: its own PLAY), no link request |
 
 A step press only toggles on release, and not if an encoder turned while it was held (like the
 panel). The page is dark until PRK-4 sent all four `pattern` events, is forgotten on a new
 connection, and edits revert on `busy`/error or no echo within 1 s (`prk4/pending.rs`).
+
+### SEQ · RECORD
+
+While RECORD is lit the 16 buttons are pads: cols 1-2 V1, 3-4 V2, 5-6 V3, 7-8 V4 (voice colours),
+top row = hit (dim, `trig` velocity 0.7, below PRK-4's accent threshold 0.75), bottom row =
+accented hit (full, velocity 1.0); both buttons of a pair do the same. A pad always sends `trig`
+and flashes white. If that voice's `playhead` is ≥ 0 (PRK-4 playing) it also writes a trig on the
+step under the playhead with the pad's accent, PRK-4's own REC rule (panel `recordHit`: no
+rounding, no micro; a step already on, accent or not, is left alone). Encoder row 1 while
+recording: if the selected voice's playing step has a trig, the turn locks that param on it
+(panel `voiceSet`); otherwise it edits the sound as usual. Written steps are not shown in pad
+view; RECORD again returns to the step view.

@@ -202,3 +202,111 @@ fn track_request_sends_only_the_changed_setting() {
     let req = old.with_setting(Setting::Groove, 1).track_request(&old, 0);
     assert_eq!(req, json!({"type": "track", "voice": 1, "groove": 0}));
 }
+
+fn press(p: &mut Prk4Profile, control: ControlId) {
+    p.handle(SEQ, &InputEvent::Pressed(control));
+    p.handle(SEQ, &InputEvent::Released(control));
+}
+
+fn arm(p: &mut Prk4Profile) {
+    press(p, ControlId::Nav(Nav::Record));
+}
+
+fn playhead(p: &mut Prk4Profile, bridge: &SharedBridge, now: Instant, pos: [i64; 4]) {
+    bridge.borrow_mut().push(json!({"type": "playhead", "pos": pos}));
+    p.tick(now);
+}
+
+#[test]
+fn record_arms_lights_red_and_disarms() {
+    let (mut p, _, _) = profile(true);
+    arm(&mut p);
+    assert!(p.seq_recording());
+    assert_eq!(led(&p, ControlId::Nav(Nav::Record)), Some(Rgb::RED));
+    assert_eq!(led(&p, btn(2)), Some(VOICE_COLOURS[1].scaled(0.3)), "top row = hit pads");
+    assert_eq!(led(&p, btn(15)), Some(VOICE_COLOURS[3]), "bottom row = accent pads");
+    arm(&mut p);
+    assert!(!p.seq_recording());
+    assert_eq!(led(&p, ControlId::Nav(Nav::Record)), None);
+}
+
+#[test]
+fn leaving_the_page_or_reconnect_disarms() {
+    let (mut p, bridge, now) = profile(true);
+    arm(&mut p);
+    p.enter(0);
+    p.enter(SEQ);
+    assert!(!p.seq_recording());
+    arm(&mut p);
+    bridge.borrow_mut().reconnected();
+    p.tick(now);
+    assert!(!p.seq_recording());
+}
+
+#[test]
+fn stopped_pad_sends_trig_only_and_flashes() {
+    let (mut p, bridge, _) = profile(true);
+    arm(&mut p);
+    press(&mut p, btn(3));
+    press(&mut p, btn(12));
+    assert_eq!(
+        bridge.borrow_mut().take_requests(),
+        vec![
+            json!({"type": "trig", "voice": 2, "velocity": 0.7}),
+            json!({"type": "trig", "voice": 3, "velocity": 1.0}),
+        ]
+    );
+    assert_eq!(led(&p, btn(3)), Some(Rgb::WHITE));
+}
+
+#[test]
+fn playing_pad_writes_trig_at_the_playhead() {
+    let (mut p, bridge, now) = profile(true);
+    playhead(&mut p, &bridge, now, [6, 2, -1, 0]);
+    arm(&mut p);
+    press(&mut p, btn(2));
+    press(&mut p, btn(9));
+    assert_eq!(
+        bridge.borrow_mut().take_requests(),
+        vec![
+            json!({"type": "trig", "voice": 2, "velocity": 0.7}),
+            json!({"type": "step", "voice": 2, "step": 3, "on": true}),
+            json!({"type": "trig", "voice": 1, "velocity": 1.0}),
+            json!({"type": "step", "voice": 1, "step": 7, "on": true, "accent": true}),
+        ]
+    );
+}
+
+#[test]
+fn pad_leaves_an_already_on_step_alone() {
+    let (mut p, bridge, now) = profile(true);
+    let mut steps: Vec<Value> = (0..16).map(|_| step_json(false, false)).collect();
+    steps[4] = step_json(true, false);
+    bridge.borrow_mut().push(pattern(1, steps));
+    playhead(&mut p, &bridge, now, [4, -1, -1, -1]);
+    arm(&mut p);
+    press(&mut p, btn(8)); // accent pad of V1 on a plain trig: untouched, like recordHit
+    assert_eq!(bridge.borrow_mut().take_requests(), vec![json!({"type": "trig", "voice": 1, "velocity": 1.0})]);
+}
+
+#[test]
+fn recording_encoder_locks_the_playing_trig() {
+    let (mut p, bridge, now) = profile(true);
+    let mut steps: Vec<Value> = (0..16).map(|_| step_json(false, false)).collect();
+    steps[6] = step_json(true, false);
+    bridge.borrow_mut().push(pattern(2, steps));
+    playhead(&mut p, &bridge, now, [-1, 6, -1, -1]);
+    p.handle(SEQ, &InputEvent::Pressed(ControlId::Nav(Nav::TrackNext)));
+    arm(&mut p);
+    p.handle(SEQ, &turn(0, 4, 1));
+    let requests = bridge.borrow_mut().take_requests();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert_eq!(requests[0]["step"], 7);
+    assert_eq!(requests[0]["lock"]["param"], "cut");
+    assert!(bridge.borrow_mut().take_sets().is_empty(), "a lock, not a sound change");
+    // No trig under the playhead: the encoder edits the sound as usual.
+    playhead(&mut p, &bridge, now, [-1, 7, -1, -1]);
+    p.handle(SEQ, &turn(0, 4, 1));
+    assert!(bridge.borrow_mut().take_requests().is_empty());
+    assert_eq!(bridge.borrow_mut().take_sets().len(), 1);
+}

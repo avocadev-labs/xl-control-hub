@@ -518,6 +518,8 @@ impl Profile for Prk4Profile {
         self.page = page;
         self.faders.iter_mut().for_each(Takeover::reset);
         self.overlay = None;
+        // RECORD is a SEQ page mode: any page change (or profile switch) turns it off.
+        self.seq.disarm();
         self.banner_until = self.now.map(|now| now + PAGE_BANNER_HOLD);
     }
 

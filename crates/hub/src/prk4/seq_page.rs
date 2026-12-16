@@ -2,15 +2,17 @@
 //! edit its sound, track settings or the held steps' locks and options. Steps live in PRK-4's
 //! saved pattern (link `step` / `track` requests, `pattern` / `playhead` events); everything stays
 //! dark until PRK-4 reported its pattern (an older PRK-4 never does).
+//! RECORD turns the 16 buttons into hit pads that also write onto the playing step (PRK-4's REC rule).
 
 use avocado_hal::{ControlId, InputEvent, Nav, Rgb};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::mapping::{VOICE_COLOURS, VOICES, param_id};
 use super::pending::Reported;
 use super::routes::DESTS;
 use super::seq::{self, Row, SETTINGS, STEP_OPTIONS};
 use super::{MUTED_DIM, Prk4Profile};
+use crate::config::TRIG_FLASH;
 
 /// SEQ menu colour (approved mock-up): row-2 track settings.
 pub const SEQ_COLOUR: Rgb = Rgb(0x5f, 0xd3, 0x8a);
@@ -18,6 +20,10 @@ pub const SEQ_COLOUR: Rgb = Rgb(0x5f, 0xd3, 0x8a);
 const TRIG_DIM: f32 = 0.3;
 /// Brightness of an empty step in the lit groups of four (steps 1-4, 9-12).
 const GROUP_DIM: f32 = 0.04;
+/// `trig` velocity of a hit pad: below PRK-4's accent threshold (`ACCENT_VELOCITY` 0.75).
+pub const HIT_VELOCITY: f64 = 0.7;
+/// `trig` velocity of an accent pad.
+pub const ACCENT_VELOCITY: f64 = 1.0;
 
 /// SEQ page state.
 #[derive(Debug, Default)]
@@ -34,6 +40,10 @@ pub struct SeqPage {
     held: Vec<usize>,
     /// An encoder was turned while steps were held: their release does not toggle.
     used: bool,
+    /// RECORD armed: the buttons are pads (off on leaving the page and on reconnect).
+    rec: bool,
+    /// Until when each pad flashes white after a hit.
+    pad_until: [Option<std::time::Instant>; seq::STEPS],
 }
 
 impl SeqPage {
@@ -73,6 +83,22 @@ impl SeqPage {
     fn row(&self) -> Row {
         self.rows.shown()[self.voice]
     }
+
+    /// Turns RECORD off (page left).
+    pub fn disarm(&mut self) {
+        self.rec = false;
+        self.pad_until = [None; seq::STEPS];
+    }
+
+    /// Whether RECORD is armed.
+    pub fn recording(&self) -> bool {
+        self.rec
+    }
+
+    /// The step under voice `v`'s playhead while PRK-4 plays.
+    fn playing_step(&self, v: usize) -> Option<usize> {
+        self.playhead[v].filter(|p| *p < seq::STEPS)
+    }
 }
 
 /// Step index of a step button.
@@ -83,10 +109,21 @@ fn step_of(control: ControlId) -> Option<usize> {
     }
 }
 
+/// Voice (0-based) and accent of a RECORD pad: a column pair per voice, bottom row accented.
+fn pad_of(control: ControlId) -> Option<(usize, bool)> {
+    match control {
+        ControlId::Button { row, col } if row < 2 && col < 8 => Some((usize::from(col / 2), row == 1)),
+        _ => None,
+    }
+}
+
 impl Prk4Profile {
     /// Handles a SEQ page event; `false` when it is not the SEQ page's (faders, SHIFT).
     pub(super) fn seq_handle(&mut self, event: &InputEvent) -> bool {
         match *event {
+            InputEvent::Pressed(ControlId::Nav(Nav::Record)) => self.toggle_record(),
+            InputEvent::Released(ControlId::Nav(Nav::Record)) => {}
+            InputEvent::Pressed(control) if self.seq.rec && pad_of(control).is_some() => self.pad_hit(control),
             InputEvent::Pressed(ControlId::Nav(Nav::TrackPrev)) => self.select_voice(-1),
             InputEvent::Pressed(ControlId::Nav(Nav::TrackNext)) => self.select_voice(1),
             InputEvent::Pressed(control) if step_of(control).is_some() => {
@@ -108,6 +145,29 @@ impl Prk4Profile {
             _ => return false,
         }
         true
+    }
+
+    fn toggle_record(&mut self) {
+        if !self.seq.known() {
+            return;
+        }
+        let rec = !self.seq.rec;
+        self.seq.disarm();
+        self.seq.rec = rec;
+        self.seq.held.clear();
+        self.say(if rec { "REC ON" } else { "REC OFF" }.to_owned());
+    }
+
+    /// A RECORD pad: always a `trig`; while PRK-4 plays also a trig on the step under the voice's
+    /// playhead, unless that step is already on (panel `recordHit`: no rounding, no micro).
+    fn pad_hit(&mut self, control: ControlId) {
+        let (Some((voice, accent)), Some(step)) = (pad_of(control), step_of(control)) else { return };
+        let velocity = if accent { ACCENT_VELOCITY } else { HIT_VELOCITY };
+        self.bridge.borrow_mut().requests.push(json!({"type": "trig", "voice": voice + 1, "velocity": velocity}));
+        self.seq.pad_until[step] = self.now.map(|now| now + TRIG_FLASH);
+        if let Some(at) = self.seq.playing_step(voice) {
+            self.edit_voice_steps(voice, &[at], |s| if s.on { s } else { seq::Step { on: true, accent, ..s } });
+        }
     }
 
     fn select_voice(&mut self, dir: i32) {
@@ -139,7 +199,16 @@ impl Prk4Profile {
         if !held.is_empty() {
             self.seq.used = true;
         }
+        let rec_step = self.seq.playing_step(voice).filter(|&p| self.seq.rec && self.seq.row().steps[p].on);
         match (row, held.is_empty()) {
+            (0, true) if rec_step.is_some() => {
+                // Recording over a playing trig: lock it, like the panel's REC (panel.html voiceSet).
+                let at = rec_step.unwrap_or(0);
+                let base = self.value(&param_id(DESTS[col], voice)).unwrap_or(0.0);
+                let row = self.edit_steps(&[at], |s| s.with_lock_turned(col, delta, base));
+                let value = row.steps[at].locks[col].unwrap_or(base);
+                self.say(format!("V{} STEP {} {} {value:.2}", voice + 1, at + 1, DESTS[col].to_uppercase()));
+            }
             (0, true) => {
                 let id = param_id(DESTS[col], voice);
                 if let Some(current) = self.value(&id) {
@@ -178,8 +247,12 @@ impl Prk4Profile {
     /// Applies `edit` to `steps` of the selected voice, shows it at once and queues one `step`
     /// request per changed step; returns the new row.
     fn edit_steps(&mut self, steps: &[usize], edit: impl Fn(seq::Step) -> seq::Step) -> Row {
-        let voice = self.seq.voice;
-        let old = self.seq.row();
+        self.edit_voice_steps(self.seq.voice, steps, edit)
+    }
+
+    /// [`Self::edit_steps`] on voice `voice` (0-based).
+    fn edit_voice_steps(&mut self, voice: usize, steps: &[usize], edit: impl Fn(seq::Step) -> seq::Step) -> Row {
+        let old = self.seq.rows.shown()[voice];
         let mut want = old;
         for &s in steps {
             want.steps[s] = edit(old.steps[s]);
@@ -189,18 +262,23 @@ impl Prk4Profile {
             .filter(|&&s| want.steps[s] != old.steps[s])
             .map(|&s| want.steps[s].request(old.steps[s], voice, s))
             .collect();
-        self.edit_row(want, requests);
+        self.edit_voice_row(voice, want, requests);
         want
     }
 
     /// Shows `want` as the selected voice's row and queues `requests`.
     fn edit_row(&mut self, want: Row, requests: Vec<Value>) {
+        self.edit_voice_row(self.seq.voice, want, requests);
+    }
+
+    /// Shows `want` as voice `voice`'s row and queues `requests`.
+    fn edit_voice_row(&mut self, voice: usize, want: Row, requests: Vec<Value>) {
         let Some(now) = self.now else { return };
         let mut rows = self.seq.rows.shown();
-        if rows[self.seq.voice] == want {
+        if rows[voice] == want {
             return;
         }
-        rows[self.seq.voice] = want;
+        rows[voice] = want;
         self.seq.rows.go(rows, now);
         self.bridge.borrow_mut().requests.extend(requests);
     }
@@ -214,6 +292,17 @@ impl Prk4Profile {
         let colour = VOICE_COLOURS[self.seq.voice];
         let held = !self.seq.held.is_empty();
         Some(match control {
+            ControlId::Button { .. } if self.seq.rec => {
+                let (voice, accent) = pad_of(control)?;
+                let flashing = self.seq.pad_until[step_of(control)?].zip(self.now).is_some_and(|(u, now)| now < u);
+                Some(if flashing {
+                    Rgb::WHITE
+                } else if accent {
+                    VOICE_COLOURS[voice]
+                } else {
+                    VOICE_COLOURS[voice].scaled(TRIG_DIM)
+                })
+            }
             ControlId::Button { .. } => {
                 let step = step_of(control)?;
                 let s = row.steps[step];
@@ -256,7 +345,15 @@ impl Prk4Profile {
         if self.seq.voice + 1 < VOICES {
             leds.push((ControlId::Nav(Nav::TrackNext), Rgb::WHITE));
         }
+        if self.seq.rec {
+            leds.push((ControlId::Nav(Nav::Record), Rgb::RED));
+        }
         leds
+    }
+
+    /// Whether RECORD is armed on the SEQ page.
+    pub fn seq_recording(&self) -> bool {
+        self.seq.recording()
     }
 
     /// OLED idle text on SEQ (`SEQ V2  LEN 16`).
@@ -264,6 +361,13 @@ impl Prk4Profile {
         if !self.seq.known() {
             return "SEQ  NO PATTERN".to_owned();
         }
-        format!("SEQ V{}  LEN {}", self.seq.voice + 1, self.seq.row().len)
+        let voice = self.seq.voice;
+        if self.seq.rec {
+            return self
+                .seq
+                .playing_step(voice)
+                .map_or_else(|| format!("REC V{}", voice + 1), |p| format!("REC V{}  STEP {}", voice + 1, p + 1));
+        }
+        format!("SEQ V{}  LEN {}", voice + 1, self.seq.row().len)
     }
 }

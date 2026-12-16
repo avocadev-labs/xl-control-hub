@@ -46,3 +46,26 @@ within ~200 ms shows PRK-4's last reported state again (and ends solo). The OLED
 `V3 SOLO OFF` etc. for 1.5 s. The three buttons stay dark and do nothing until PRK-4 sent `mutes`
 (an older PRK-4 never does), and go dark again on every new connection (reconnect or another
 PRK-4 picked) until that PRK-4 sends `mutes`, so no state or solo carries over between instances.
+
+## PRK-4 · MIXER
+
+Page 2 (Page ▸ from SOUND, Page ◂ back: the Hub's existing page engine; nothing is sent on page
+switch, LEDs and OLED are redrawn and the page name shows for 1 s). Same voice columns and colours
+as SOUND. No pan: PRK-4 has a mono output.
+
+| Control | Param id | Behaviour |
+|---|---|---|
+| Encoder row 1, A | `drive_n` | relative, 1/128 per detent |
+| Encoder row 2, A | `cut_n` | as above |
+| Encoder row 3, A | `decay_n` | as above |
+| Encoder row 1, B | `send_n` | as above; also moves the FX send fader's takeover target (the fader must catch again) |
+| Encoder row 2, B | — | dark: LFO depth has no per-voice param in PRK-4 (only global `lfo_level`, MOD page) |
+| Encoder row 3, B | `tune_n` | relative |
+| Fader A | `send_n` | soft takeover (shares the value with encoder row 1 B) |
+| Fader B | `level_n` | soft takeover |
+| Button row 1, A | link `mute` | MUTE toggle; SHIFT: MUTE all (any voice unmuted → mute all, else unmute all; ends solo without restoring). LED dim, lit when all muted |
+| Button row 1, B | Hub SOLO | SOLO as on SOUND; SHIFT: SOLO clear (end solo, restore the earlier mutes; nothing without a solo). LED dim, lit while a solo is on |
+| Button row 2, A | link `trig` | TRIG, with or without SHIFT |
+| Button row 2, B | `filter_n` | VCF LP → BP → HP (cycles); SHIFT: dark (PRK-4's filter has no off/bypass) |
+
+MUTE/SOLO state is shared with SOUND (same rules as H3b: dark until PRK-4 sent `mutes`).

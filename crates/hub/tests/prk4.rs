@@ -9,7 +9,7 @@ use serde_json::json;
 use xl_control_hub::Profile;
 use xl_control_hub::config::{PRK4_MUTE_PENDING, PRK4_PENDING_SET};
 use xl_control_hub::prk4::mapping::{
-    Takeover, Target, VOICE_COLOURS, VoiceButton, label, relative, step, target, voice_button,
+    MIXER, SOUND, Takeover, Target, VOICE_COLOURS, VoiceButton, label, relative, step, target, voice_button,
 };
 use xl_control_hub::prk4::mutes::{Flags, MuteState};
 use xl_control_hub::prk4::{LinkBridge, Prk4Profile, SharedBridge};
@@ -28,33 +28,33 @@ fn knob(id: &str) -> Option<Target> {
 
 #[test]
 fn columns_map_to_voices_and_params() {
-    assert_eq!(target(enc(0, 0), false), knob("tune_1"));
-    assert_eq!(target(enc(1, 0), false), knob("decay_1"));
-    assert_eq!(target(enc(2, 0), false), knob("p1_1"));
-    assert_eq!(target(enc(0, 1), false), knob("p2_1"));
-    assert_eq!(target(enc(1, 3), false), knob("drive_2"));
-    assert_eq!(target(enc(2, 7), true), knob("send_4"));
-    assert_eq!(target(ControlId::Fader(4), false), knob("cut_3"));
-    assert_eq!(target(ControlId::Fader(7), false), knob("level_4"));
-    assert_eq!(target(btn(0, 2), false), Some(Target::Step("algo_2".into(), 1)));
-    assert_eq!(target(btn(0, 2), true), Some(Target::Step("algo_2".into(), -1)));
-    assert_eq!(target(btn(0, 5), false), Some(Target::Step("mode_3".into(), 1)));
-    assert_eq!(target(btn(0, 5), true), Some(Target::Step("mode_3".into(), -1)));
-    assert_eq!(target(btn(1, 6), false), Some(Target::Step("filter_4".into(), 1)));
+    assert_eq!(target(SOUND, enc(0, 0), false), knob("tune_1"));
+    assert_eq!(target(SOUND, enc(1, 0), false), knob("decay_1"));
+    assert_eq!(target(SOUND, enc(2, 0), false), knob("p1_1"));
+    assert_eq!(target(SOUND, enc(0, 1), false), knob("p2_1"));
+    assert_eq!(target(SOUND, enc(1, 3), false), knob("drive_2"));
+    assert_eq!(target(SOUND, enc(2, 7), true), knob("send_4"));
+    assert_eq!(target(SOUND, ControlId::Fader(4), false), knob("cut_3"));
+    assert_eq!(target(SOUND, ControlId::Fader(7), false), knob("level_4"));
+    assert_eq!(target(SOUND, btn(0, 2), false), Some(Target::Step("algo_2".into(), 1)));
+    assert_eq!(target(SOUND, btn(0, 2), true), Some(Target::Step("algo_2".into(), -1)));
+    assert_eq!(target(SOUND, btn(0, 5), false), Some(Target::Step("mode_3".into(), 1)));
+    assert_eq!(target(SOUND, btn(0, 5), true), Some(Target::Step("mode_3".into(), -1)));
+    assert_eq!(target(SOUND, btn(1, 6), false), Some(Target::Step("filter_4".into(), 1)));
     assert_eq!(label("p1_3"), "PARAM 1");
 }
 
 #[test]
 fn mute_trig_solo_are_voice_buttons_not_params() {
-    assert_eq!(target(btn(1, 1), false), None, "MUTE");
-    assert_eq!(target(btn(1, 0), true), None, "TRIG");
-    assert_eq!(target(btn(1, 1), true), None, "SOLO");
-    assert_eq!(target(ControlId::Nav(Nav::PageUp), false), None);
-    assert_eq!(voice_button(btn(1, 3), false), Some((1, VoiceButton::Mute)));
-    assert_eq!(voice_button(btn(1, 4), true), Some((2, VoiceButton::Trig)));
-    assert_eq!(voice_button(btn(1, 7), true), Some((3, VoiceButton::Solo)));
-    assert_eq!(voice_button(btn(1, 0), false), None, "VCF");
-    assert_eq!(voice_button(btn(0, 1), false), None);
+    assert_eq!(target(SOUND, btn(1, 1), false), None, "MUTE");
+    assert_eq!(target(SOUND, btn(1, 0), true), None, "TRIG");
+    assert_eq!(target(SOUND, btn(1, 1), true), None, "SOLO");
+    assert_eq!(target(SOUND, ControlId::Nav(Nav::PageUp), false), None);
+    assert_eq!(voice_button(SOUND, btn(1, 3), false), Some((1, VoiceButton::Mute)));
+    assert_eq!(voice_button(SOUND, btn(1, 4), true), Some((2, VoiceButton::Trig)));
+    assert_eq!(voice_button(SOUND, btn(1, 7), true), Some((3, VoiceButton::Solo)));
+    assert_eq!(voice_button(SOUND, btn(1, 0), false), None, "VCF");
+    assert_eq!(voice_button(SOUND, btn(0, 1), false), None);
 }
 
 fn known(on: Flags) -> MuteState {
@@ -392,4 +392,69 @@ fn reset_state_is_unknown_and_unsoloed() {
     m = MuteState::default();
     assert!(!m.known());
     assert_eq!(m.solo(), None);
+}
+
+#[test]
+fn mixer_maps_mix_controls_and_leaves_missing_params_dark() {
+    assert_eq!(target(MIXER, enc(0, 0), false), knob("drive_1"));
+    assert_eq!(target(MIXER, enc(1, 2), false), knob("cut_2"));
+    assert_eq!(target(MIXER, enc(2, 4), false), knob("decay_3"));
+    assert_eq!(target(MIXER, enc(0, 7), false), knob("send_4"));
+    assert_eq!(target(MIXER, enc(1, 1), false), None, "no per-voice LFO depth in PRK-4");
+    assert_eq!(target(MIXER, enc(2, 1), false), knob("tune_1"));
+    assert_eq!(target(MIXER, ControlId::Fader(2), false), knob("send_2"));
+    assert_eq!(target(MIXER, ControlId::Fader(3), false), knob("level_2"));
+    assert_eq!(target(MIXER, btn(1, 5), false), Some(Target::Step("filter_3".into(), 1)));
+    assert_eq!(target(MIXER, btn(1, 5), true), None, "no VCF off in PRK-4");
+    assert_eq!(target(MIXER, btn(0, 0), false), None, "no ALGO on MIXER");
+    assert_eq!(voice_button(MIXER, btn(0, 2), false), Some((1, VoiceButton::Mute)));
+    assert_eq!(voice_button(MIXER, btn(0, 3), false), Some((1, VoiceButton::Solo)));
+    assert_eq!(voice_button(MIXER, btn(0, 4), true), Some((2, VoiceButton::MuteAll)));
+    assert_eq!(voice_button(MIXER, btn(0, 5), true), Some((2, VoiceButton::SoloClear)));
+    assert_eq!(voice_button(MIXER, btn(1, 6), false), Some((3, VoiceButton::Trig)));
+    assert_eq!(voice_button(MIXER, btn(1, 6), true), Some((3, VoiceButton::Trig)));
+    assert_eq!(voice_button(MIXER, btn(1, 7), true), None);
+}
+
+#[test]
+fn mute_all_toggles_and_ends_solo() {
+    let now = Instant::now();
+    let mut m = known([false, true, false, false]);
+    assert_eq!(m.toggle_all(now), vec![(0, true), (2, true), (3, true)]);
+    assert!(m.all_muted());
+    assert_eq!(m.toggle_all(now), vec![(0, false), (1, false), (2, false), (3, false)]);
+    m.toggle_solo(1, now);
+    m.toggle_all(now);
+    assert_eq!(m.solo(), None, "MUTE all ends solo");
+    assert!(m.all_muted());
+}
+
+#[test]
+fn solo_clear_restores_and_is_a_no_op_without_solo() {
+    let now = Instant::now();
+    let mut m = known([false, false, true, false]);
+    assert!(m.clear_solo(now).is_empty());
+    m.toggle_solo(0, now);
+    assert_eq!(m.clear_solo(now), vec![(1, false), (3, false)]);
+    assert_eq!(m.solo(), None);
+    assert!(m.muted(2) && !m.muted(1));
+}
+
+#[test]
+fn encoder_on_mixer_send_releases_the_send_fader() {
+    let bridge: SharedBridge = Rc::new(RefCell::new(LinkBridge::default()));
+    let mut profile = Prk4Profile::new(Rc::clone(&bridge));
+    let params = json!({"type": "params", "params": [{"id": "send_1", "value": 0.5, "steps": null}]});
+    bridge.borrow_mut().push(params);
+    profile.tick(Instant::now());
+    profile.enter(MIXER);
+    let fader = |value: f32| InputEvent::Absolute { id: ControlId::Fader(0), value, raw: 0 };
+    profile.handle(MIXER, &fader(0.51));
+    assert_eq!(bridge.borrow_mut().take_sets().len(), 1, "fader caught send_1");
+    profile.handle(MIXER, &InputEvent::Relative { id: enc(0, 1), delta: 20 });
+    bridge.borrow_mut().take_sets();
+    profile.handle(MIXER, &fader(0.45));
+    assert!(bridge.borrow_mut().take_sets().is_empty(), "encoder moved send: fader must catch again");
+    profile.handle(MIXER, &fader(0.7));
+    assert_eq!(bridge.borrow_mut().take_sets().len(), 1, "caught after crossing the new value");
 }

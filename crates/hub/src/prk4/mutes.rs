@@ -1,4 +1,4 @@
-//! Pure MUTE / SOLO state for the SOUND page. Mute lives in PRK-4 (link `mute` request, `mutes`
+//! Pure MUTE / SOLO state for the SOUND and MIXER pages. Mute lives in PRK-4 (link `mute` request, `mutes`
 //! event); SOLO is Hub-side: soloing a voice mutes the other three and remembers their earlier
 //! states, un-solo restores them, one solo at a time (another SOLO moves it), and a mute change
 //! from anywhere else while soloed ends solo without restoring, and so does a preset load. A
@@ -125,6 +125,31 @@ impl MuteState {
             }
         };
         self.go(want, now)
+    }
+
+    /// Whether all four voices are (or are being) muted.
+    pub fn all_muted(&self) -> bool {
+        self.target.iter().all(|&m| m)
+    }
+
+    /// MUTE all (MIXER SHIFT) at `now`: mutes all four if any is unmuted, else unmutes all. Like
+    /// any mute change it ends solo without restoring.
+    pub fn toggle_all(&mut self, now: Instant) -> Vec<MuteRequest> {
+        if !self.known {
+            return Vec::new();
+        }
+        self.solo = None;
+        let want = [!self.all_muted(); VOICES];
+        self.go(want, now)
+    }
+
+    /// SOLO clear (MIXER SHIFT) at `now`: ends solo and restores the earlier mutes; nothing
+    /// without a solo.
+    pub fn clear_solo(&mut self, now: Instant) -> Vec<MuteRequest> {
+        match self.solo.take() {
+            Some(s) => self.go(s.saved, now),
+            None => Vec::new(),
+        }
     }
 
     /// Shows `want` at once and returns the requests for the voices that change.

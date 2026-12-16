@@ -1,4 +1,4 @@
-//! Pure SOUND page mapping: which control drives which PRK-4 parameter, and the value math
+//! Pure SOUND and MIXER page mapping: which control drives which PRK-4 parameter, and the value math
 //! (relative encoders, stepped switches, fader soft takeover). No I/O, so it is unit tested.
 
 use avocado_hal::{ControlId, Rgb};
@@ -10,11 +10,22 @@ pub const VOICES: usize = 4;
 pub const VOICE_COLOURS: [Rgb; VOICES] =
     [Rgb(0xff, 0x7a, 0x1a), Rgb(0xf2, 0xc1, 0x4e), Rgb(0x35, 0xc4, 0xb5), Rgb(0x5b, 0x8c, 0xff)];
 
-/// Encoder rows 1-3 of column A, then of column B (PRK-4 ids without the `_<voice>` suffix).
-const ENCODERS: [[&str; 3]; 2] = [["tune", "decay", "p1"], ["p2", "drive", "send"]];
+/// Page index of SOUND.
+pub const SOUND: usize = 0;
+/// Page index of MIXER.
+pub const MIXER: usize = 1;
+/// Page names, by index.
+pub const PAGES: [&str; 2] = ["SOUND", "MIXER"];
 
-/// Fader of column A, column B.
-const FADERS: [&str; 2] = ["cut", "level"];
+/// Per page: encoder rows 1-3 of column A, then of column B (PRK-4 ids without the `_<voice>`
+/// suffix). `None` = dark: MIXER's LFO depth slot, because PRK-4 has only a global `lfo_level`.
+const ENCODERS: [[[Option<&str>; 3]; 2]; 2] = [
+    [[Some("tune"), Some("decay"), Some("p1")], [Some("p2"), Some("drive"), Some("send")]],
+    [[Some("drive"), Some("cut"), Some("decay")], [Some("send"), None, Some("tune")]],
+];
+
+/// Per page: fader of column A, column B.
+const FADERS: [[&str; 2]; 2] = [["cut", "level"], ["send", "level"]];
 
 /// Normalized change per encoder detent (128 detents end to end).
 pub const ENCODER_STEP: f64 = 1.0 / 128.0;
@@ -61,52 +72,63 @@ pub fn voice_of(id: ControlId) -> Option<usize> {
     }
 }
 
-/// Row-2 voice buttons that are not parameters (link `mute` / `trig`, Hub-side SOLO).
+/// Voice buttons that are not parameters (link `mute` / `trig`, Hub-side SOLO).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VoiceButton {
-    /// Column B: toggle the voice's mute.
+    /// Toggle the voice's mute.
     Mute,
-    /// SHIFT + column A: hit the voice.
+    /// Hit the voice.
     Trig,
-    /// SHIFT + column B: solo the voice (Hub-side).
+    /// Solo the voice (Hub-side).
     Solo,
+    /// MIXER SHIFT: mute all four, or unmute all if all are muted (ends solo).
+    MuteAll,
+    /// MIXER SHIFT: end solo and restore the earlier mutes.
+    SoloClear,
 }
 
-/// Voice (0-based) and job of a row-2 voice button, `None` for any other control.
-pub fn voice_button(id: ControlId, shift: bool) -> Option<(usize, VoiceButton)> {
-    let ControlId::Button { row: 1, col } = id else {
+/// Voice (0-based) and job of a voice button on `page`, `None` for any other control.
+/// SOUND: row 2 B = MUTE, SHIFT row 2 A/B = TRIG/SOLO. MIXER: row 1 A/B = MUTE/SOLO (SHIFT:
+/// MUTE all / SOLO clear), row 2 A = TRIG with or without SHIFT.
+pub fn voice_button(page: usize, id: ControlId, shift: bool) -> Option<(usize, VoiceButton)> {
+    let ControlId::Button { row, col } = id else {
         return None;
     };
     let (voice, side) = voice_side(col)?;
-    match (side, shift) {
-        (1, false) => Some((voice, VoiceButton::Mute)),
-        (0, true) => Some((voice, VoiceButton::Trig)),
-        (1, true) => Some((voice, VoiceButton::Solo)),
-        _ => None,
-    }
+    let button = match (page, row, side, shift) {
+        (SOUND, 1, 1, false) | (MIXER, 0, 0, false) => VoiceButton::Mute,
+        (SOUND, 1, 0, true) | (MIXER, 1, 0, _) => VoiceButton::Trig,
+        (SOUND, 1, 1, true) | (MIXER, 0, 1, false) => VoiceButton::Solo,
+        (MIXER, 0, 0, true) => VoiceButton::MuteAll,
+        (MIXER, 0, 1, true) => VoiceButton::SoloClear,
+        _ => return None,
+    };
+    Some((voice, button))
 }
 
-/// What `id` drives with Shift held or not; `None` = not a parameter (MUTE, TRIG, SOLO are
-/// [`voice_button`]s).
-pub fn target(id: ControlId, shift: bool) -> Option<Target> {
+/// What `id` drives on `page` with Shift held or not; `None` = not a parameter (MUTE, TRIG, SOLO
+/// are [`voice_button`]s) or a dark slot (MIXER LFO depth, SHIFT VCF off: PRK-4 has neither).
+pub fn target(page: usize, id: ControlId, shift: bool) -> Option<Target> {
+    let encoders = ENCODERS.get(page)?;
     match id {
         ControlId::Encoder { row, col } => {
             let (voice, side) = voice_side(col)?;
-            let base = ENCODERS[side].get(usize::from(row))?;
+            let base = (*encoders[side].get(usize::from(row))?)?;
             Some(Target::Knob(param_id(base, voice)))
         }
         ControlId::Fader(col) => {
             let (voice, side) = voice_side(col)?;
-            Some(Target::Knob(param_id(FADERS[side], voice)))
+            Some(Target::Knob(param_id(FADERS[page][side], voice)))
         }
-        ControlId::Button { row: 0, col } => {
+        ControlId::Button { row: 0, col } if page == SOUND => {
             let (voice, side) = voice_side(col)?;
             let base = if side == 0 { "algo" } else { "mode" };
             Some(Target::Step(param_id(base, voice), if shift { -1 } else { 1 }))
         }
         ControlId::Button { row: 1, col } => {
             let (voice, side) = voice_side(col)?;
-            (side == 0 && !shift).then(|| Target::Step(param_id("filter", voice), 1))
+            let filter_side = if page == SOUND { 0 } else { 1 };
+            (side == filter_side && !shift).then(|| Target::Step(param_id("filter", voice), 1))
         }
         _ => None,
     }

@@ -55,7 +55,7 @@ order stay SOUND, MIXER, MOD, SEQ, PERFORM, MASTER FX.
       CUTOFF | DRIVE; left fader VOLUME, right fader FX SEND; buttons unchanged; V1 red, V2 orange,
       V3 purple, V4 cyan; `send_1..4` on MASTER FX encoder row 3 cols 1-4 (DECISIONS #12).
 - [x] H12: OLED home screen + page pop-up + touch info
-- [ ] H13: MOD hold gesture on Solo/Arm
+- [x] H13: MOD hold gesture on Solo/Arm
 - [ ] H14: CONTROL ALL on Mute/Select
 - [ ] H15: PERFORM macros M1-M7 with ASSIGN, plus M8 scene A/B morph
 - [ ] H16: SEQ step copy/paste/clear/undo gestures

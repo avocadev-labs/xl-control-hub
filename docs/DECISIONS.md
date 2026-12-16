@@ -118,3 +118,10 @@
     has BPM and KIT, but the link carries neither (and `preset` events carry no name), so the info
     line is the link/mute state instead; BPM/KIT come with H18. The screen is a pure `Screen` value
     (`prk4/screen.rs`) so tests check its text; touch info holds while touched, 1.5 s after release.
+
+14. **MOD hold gesture uses only the existing link `route` (2026-12-16, H13).** Solo/Arm held on any
+    page picks a voice's LFO destination by touching one of its encoders; PRK-4 keeps one route per
+    voice (`dest` from its eight `VOICE_PARAMS`, depth index 0..7 = 0.1..0.8), so the OLED shows depth
+    as 10%..80% and no new params or ranges were added. Replacing another destination needs a turn
+    after the `REPLACE …?` warning, and keeps the depth. While held, every encoder input is consumed
+    so nothing is edited by accident; SHIFT + Solo/Arm is reserved for ASSIGN (H15).

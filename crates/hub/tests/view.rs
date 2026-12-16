@@ -14,10 +14,11 @@ fn label(page: usize, id: ControlId, shift: bool) -> Option<String> {
 fn sound_page_labels_follow_the_mapping_and_voice_colours() {
     let tune = view::control(SOUND, ControlId::Encoder { row: 0, col: 0 }, false).unwrap();
     assert_eq!((tune.label.as_str(), tune.colour), ("TUNE", VOICE_COLOURS[0]));
-    let send = view::control(SOUND, ControlId::Encoder { row: 2, col: 7 }, false).unwrap();
-    assert_eq!((send.label.as_str(), send.colour), ("FX SEND", VOICE_COLOURS[3]));
-    assert_eq!(label(SOUND, ControlId::Fader(0), false).as_deref(), Some("VCF CUT"));
-    assert_eq!(label(SOUND, ControlId::Fader(1), false).as_deref(), Some("LEVEL"));
+    let drive = view::control(SOUND, ControlId::Encoder { row: 2, col: 7 }, false).unwrap();
+    assert_eq!((drive.label.as_str(), drive.colour), ("DRIVE", VOICE_COLOURS[3]));
+    assert_eq!(label(SOUND, ControlId::Encoder { row: 2, col: 0 }, false).as_deref(), Some("CUTOFF"));
+    assert_eq!(label(SOUND, ControlId::Fader(0), false).as_deref(), Some("VOLUME"));
+    assert_eq!(label(SOUND, ControlId::Fader(1), false).as_deref(), Some("FX SEND"));
     assert_eq!(label(SOUND, ControlId::Button { row: 0, col: 0 }, false).as_deref(), Some("ALGO ▸"));
     assert_eq!(label(SOUND, ControlId::Button { row: 0, col: 0 }, true).as_deref(), Some("◂ ALGO"));
     assert_eq!(label(SOUND, ControlId::Button { row: 1, col: 0 }, false).as_deref(), Some("VCF"));
@@ -44,6 +45,24 @@ fn other_pages_label_their_own_controls() {
     assert_eq!(label(MASTER, ControlId::Fader(7), false).as_deref(), Some("VOLUME"));
     assert_eq!(label(MASTER, ControlId::Button { row: 1, col: 0 }, false).as_deref(), Some("MUTE ALL"));
     assert_eq!(view::control(MASTER, ControlId::Fader(7), false).unwrap().colour, MASTER_COLOUR);
+    let send = view::control(MASTER, ControlId::Encoder { row: 2, col: 2 }, false).unwrap();
+    assert_eq!((send.label.as_str(), send.colour), ("FX SEND", VOICE_COLOURS[2]), "V3 send in V3 colour");
+}
+
+#[test]
+fn voice_colours_are_red_orange_purple_cyan_and_distinct() {
+    let [r, o, p, c] = VOICE_COLOURS;
+    assert!(r.0 > 0xf0 && r.1 < 0x40 && r.2 < 0x40, "V1 red");
+    assert!(o.0 > 0xf0 && (0x60..0xa0).contains(&o.1) && o.2 < 0x20, "V2 orange");
+    assert!(p.2 > 0xf0 && p.0 > 0x80 && p.1 < 0x60, "V3 purple");
+    assert!(c.0 < 0x20 && c.1 > 0xc0 && c.2 > 0xf0, "V4 cyan");
+    // The XL 3 gets 7-bit channels: every pair must still differ by a clear step there.
+    for (i, a) in VOICE_COLOURS.iter().enumerate() {
+        for b in &VOICE_COLOURS[i + 1..] {
+            let d = [(a.0, b.0), (a.1, b.1), (a.2, b.2)].iter().map(|(x, y)| (x >> 1).abs_diff(y >> 1)).max();
+            assert!(d.unwrap_or(0) >= 0x30, "{a:?} vs {b:?}");
+        }
+    }
 }
 
 #[test]

@@ -66,7 +66,10 @@ fn master_page_maps_the_approved_layout() {
     assert_eq!(target(MASTER, enc(1, 0), false), knob("master_amount"));
     assert_eq!(target(MASTER, enc(1, 1), false), knob("master_volume"));
     assert!((2..8).all(|col| target(MASTER, enc(1, col), false).is_none()));
-    assert!((0..8).all(|col| target(MASTER, enc(2, col), false).is_none()));
+    for col in 0..4u8 {
+        assert_eq!(target(MASTER, enc(2, col), false), knob(&format!("send_{}", col + 1)), "voice FX send");
+    }
+    assert!((4..8).all(|col| target(MASTER, enc(2, col), false).is_none()));
     let faders = [
         knob("bbd_time"),
         knob("bbd_feedback"),

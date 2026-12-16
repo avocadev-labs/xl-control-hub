@@ -48,5 +48,19 @@ Run mode: auto
       mappings are compiled in), window Export/Import with preview + Apply, CLI `--export`/`--import`;
       MIDI_CHART completed (DECISIONS #11). All H tasks done.
 
+Brief v2 (approved 2026-12-16): https://claude.ai/artifact/JwmGi26C5w1snY6oqi9Sgc. Page names and
+order stay SOUND, MIXER, MOD, SEQ, PERFORM, MASTER FX.
+
+- [x] H11. SOUND layout + voice colours + MASTER FX voice sends: per voice TUNE | DECAY, P1 | P2,
+      CUTOFF | DRIVE; left fader VOLUME, right fader FX SEND; buttons unchanged; V1 red, V2 orange,
+      V3 purple, V4 cyan; `send_1..4` on MASTER FX encoder row 3 cols 1-4 (DECISIONS #12).
+- [ ] H12. OLED home screen (PRK-4 / NN PAGE / BPM | KIT); page pop-up "PAGE n/6"; a touch shows the
+      voice line "V1 KICK" + name + value, holds, then returns home.
+- [ ] H13. Bitmap graphics set (logo, value bars, bipolar, filter icons, algo, page dots, seq position,
+      mute overview, mini waveforms; text fallback).
+- [ ] H14. SEQ settings PRK-4 really has (tempo/shuffle/length/direction — verify first; needs a
+      PRK-4 link change).
+- [ ] H15. DFAM Companion profile (needs a link in DfamCompanion).
+
 ## Out of scope for now
 Mapping editor GUI beyond JSON + MIDI Learn; Windows.

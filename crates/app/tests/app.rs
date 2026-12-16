@@ -91,7 +91,8 @@ fn mapping_json_has_every_page_with_labels_and_colours() {
     let pages = map["pages"].as_array().unwrap();
     assert_eq!(pages.len(), 6);
     assert_eq!(pages[0]["name"], "SOUND");
-    assert_eq!(pages[0]["controls"]["e0-0"], json!({"label": "TUNE", "colour": "#ff7a1a"}));
+    assert_eq!(pages[0]["controls"]["e0-0"], json!({"label": "TUNE", "colour": "#ff1818"}));
+    assert_eq!(map["voices"], json!(["#ff1818", "#ff8000", "#a030ff", "#00e0ff"]));
     assert_eq!(pages[0]["shift"]["b0-0"]["label"], "◂ ALGO");
     assert_eq!(pages[5]["controls"]["f7"]["label"], "VOLUME");
 }

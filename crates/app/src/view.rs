@@ -4,17 +4,20 @@
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
+use xl_control_hub::prk4::mapping::VOICE_COLOURS;
 use xl_control_hub::prk4::view;
 use xl_control_hub::snapshot::{control_key, hex};
 
-/// `{"pages": [{"name", "controls": {key: {label, colour}}, "shift": {...}}]}`.
+/// `{"pages": [{"name", "controls": {key: {label, colour}}, "shift": {...}}], "voices": [hex; 4]}`;
+/// `voices` = the LED voice colours, so the window cannot drift from the controller.
 pub fn mapping_json() -> Value {
     let pages: Vec<Value> = view::page_names()
         .iter()
         .enumerate()
         .map(|(page, name)| json!({"name": name, "controls": controls(page, false), "shift": controls(page, true)}))
         .collect();
-    json!({ "pages": pages })
+    let voices: Vec<String> = VOICE_COLOURS.iter().map(|c| hex(*c)).collect();
+    json!({ "pages": pages, "voices": voices })
 }
 
 fn controls(page: usize, shift: bool) -> Map<String, Value> {

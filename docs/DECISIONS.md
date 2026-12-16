@@ -102,3 +102,14 @@
     DECISIONS §32), and the result returns through the event loop proxy. A valid import is shown as
     a change list and applied only after Apply (`importApply` with `confirm:true`, accepted only
     while the Rust-side `ImportGate` holds a validated import); errors show in the panel and log.
+
+12. **SOUND layout + voice colours from brief v2 (2026-12-16, H11).** Approved brief v2
+    (https://claude.ai/artifact/JwmGi26C5w1snY6oqi9Sgc) supersedes the H3 SOUND layout and the first
+    voice colours. Per voice: TUNE | DECAY, P1 | P2, CUTOFF | DRIVE; left fader VOLUME (`level`),
+    right fader FX SEND (`send`): volume on the left of every voice was asked for explicitly. Buttons
+    unchanged (ALGO/MODE top, VCF/MUTE bottom, SHIFT ◂ALGO ◂MODE TRIG SOLO). Page names and order stay
+    SOUND, MIXER, MOD, SEQ, PERFORM, MASTER FX (the brief's rename/reorder was withdrawn). The four
+    voice FX sends also sit on MASTER FX encoder row 3 cols 1-4 (row 3 was fully dark, so no existing
+    control moved). Colours V1 red, V2 orange, V3 purple, V4 cyan, fully saturated because the XL 3
+    takes 7-bit RGB per LED and dims by scaling; the window gets them from `VOICE_COLOURS` via the
+    mapping JSON (`voices`), not a JS copy. Labels: `cut` = CUTOFF, `level` = VOLUME.

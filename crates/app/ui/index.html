@@ -84,17 +84,17 @@ canvas{image-rendering:pixelated;width:256px;height:128px;display:block}
 </div>
 <script>
 "use strict";
-const PAGE_COLOURS = ['#ff7a1a', '#e8e8e8', '#b07cff', '#5fd38a', '#ff4f8b', '#5bc8ff'];
-const VOICE_COLOURS = ['#ff7a1a', '#f2c14e', '#35c4b5', '#5b8cff'];
+const PAGE_COLOURS = ['#ff1818', '#e8e8e8', '#b07cff', '#5fd38a', '#ff4f8b', '#5bc8ff'];
 const NOTES = [
-  'All four voices at once, no voice selection. Buttons step ALGO and MODE forward and cycle VCF LP/BP/HP; SHIFT steps back, fires TRIG and toggles SOLO.',
+  'All four voices at once, no voice selection. Per voice: TUNE | DECAY, P1 | P2, CUTOFF | DRIVE; left fader VOLUME, right fader FX SEND. Buttons step ALGO and MODE forward and cycle VCF LP/BP/HP; SHIFT steps back, fires TRIG and toggles SOLO.',
   'Levels on faders, mix-related voice controls on encoders. No pan: PRK-4 has a mono output. SOLO is Hub-side (mutes the others).',
   "Only PRK-4's real LFO parameters: rate and depth on the faders, on, sync and wave on the buttons; each voice's LFO destination and depth on the top encoders.",
   "The 16 buttons are the 16 steps of the selected voice (Track ◂ ▸). Hold a step and turn a top encoder to lock that step; SHIFT + step = accent. Uses PRK-4's own sequencer.",
   'Encoders and faders move temporary offsets on top of the saved sound; RESET returns that voice to the stored values. Offsets are never written into the preset.',
-  'Global page, not split in four. BBD delay, master send, compressor threshold and amount, master volume.'
+  'Global page, not split in four. BBD delay, master send, compressor threshold and amount, master volume; encoder row 3 columns 1-4 = FX send of voices 1-4.'
 ];
-const map = window.HUB_MAPPING || {pages: []};
+const map = window.HUB_MAPPING || {pages: [], voices: []};
+const VOICE_COLOURS = map.voices || [];
 const ui = {page: null, shift: false, confirm: false, data: null, sel: '', import: null};
 const $ = id => document.getElementById(id);
 const send = msg => window.ipc && window.ipc.postMessage(JSON.stringify(msg));

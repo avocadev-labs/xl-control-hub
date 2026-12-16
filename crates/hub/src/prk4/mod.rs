@@ -23,7 +23,7 @@ use avocado_display::canvas::Canvas;
 use avocado_hal::{Bitmap, ControlId, InputEvent, Nav, Rgb};
 use serde_json::{Value, json};
 
-use crate::config::{OLED_OVERLAY_HOLD, PAGE_BANNER_HOLD, PRK4_PENDING_SET, TRIG_FLASH};
+use crate::config::{OLED_OVERLAY_HOLD, PAGE_BANNER_HOLD, PRK4_PENDING_SET, TOUCH_STALE, TRIG_FLASH};
 use crate::profile::{Action, Profile};
 use mapping::{
     LFO_COLOUR, MASTER_COLOUR, MasterButton, PAGES, PERFORM, RouteControl, SEQ, Takeover, Target, VOICE_COLOURS,
@@ -133,6 +133,8 @@ pub struct Prk4Profile {
     overlay: Option<(ControlId, String, Option<Instant>)>,
     /// The encoder or fader being touched.
     touched: Option<ControlId>,
+    /// Last touch or move of `touched`; a lost touch-off must not pin the overlay forever.
+    touched_at: Option<Instant>,
     /// A text overlay ("V2 MUTE ON") and until when it shows.
     message: Option<(String, Instant)>,
     mutes: MuteState,
@@ -159,6 +161,7 @@ impl Prk4Profile {
             now: None,
             overlay: None,
             touched: None,
+            touched_at: None,
             message: None,
             mutes: MuteState::default(),
             routes: Reported::default(),
@@ -307,6 +310,9 @@ impl Prk4Profile {
             let until = (self.touched != Some(control)).then_some(now + OLED_OVERLAY_HOLD);
             self.overlay = Some((control, param.to_owned(), until));
             self.message = None;
+            if self.touched == Some(control) {
+                self.touched_at = Some(now);
+            }
         }
     }
 
@@ -714,7 +720,6 @@ fn flags(value: &Value) -> Option<Flags> {
     Some(out)
 }
 
-/// A filled 9 px wide, 5 px high triangle at (`cx`, `cy`): ▲ when `up`, ▼ otherwise.
 impl Profile for Prk4Profile {
     fn name(&self) -> &str {
         "PRK-4"
@@ -728,6 +733,8 @@ impl Profile for Prk4Profile {
         self.page = page;
         self.faders.iter_mut().for_each(Takeover::reset);
         self.overlay = None;
+        self.touched = None;
+        self.touched_at = None;
         // RECORD is a SEQ page mode: any page change (or profile switch) turns it off.
         self.seq.disarm();
         self.banner_until = self.now.map(|now| now + PAGE_BANNER_HOLD);
@@ -754,6 +761,11 @@ impl Profile for Prk4Profile {
             self.offsets_moved();
         }
         self.seq.expire(now);
+        if self.touched_at.is_some_and(|at| now.duration_since(at) >= TOUCH_STALE) {
+            self.touched = None;
+            self.touched_at = None;
+            self.overlay = None;
+        }
         if self.overlay.as_ref().is_some_and(|(_, _, until)| until.is_some_and(|u| now >= u)) {
             self.overlay = None;
         }
@@ -780,6 +792,7 @@ impl Profile for Prk4Profile {
             }
             InputEvent::Touched { id, on: true } => {
                 self.touched = Some(id);
+                self.touched_at = self.now;
                 if let Some(t) = target(page, id, false) {
                     self.show(id, t.param());
                 }

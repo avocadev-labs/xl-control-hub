@@ -73,12 +73,14 @@ pub fn voice_title(voice: usize) -> String {
 }
 
 /// The home info line: `NO LINK` before PRK-4 sent its params, otherwise the voices with muted
-/// ones shown as `--` (all listed while mutes are unknown).
+/// ones shown as `--` (empty while mutes are unknown).
 pub fn home_info(linked: bool, muted: Option<[bool; VOICES]>) -> String {
     if !linked {
         return "NO LINK".to_owned();
     }
-    let muted = muted.unwrap_or_default();
+    let Some(muted) = muted else {
+        return String::new();
+    };
     (0..VOICES).map(|v| if muted[v] { "--".to_owned() } else { format!("V{}", v + 1) }).collect::<Vec<_>>().join("  ")
 }
 

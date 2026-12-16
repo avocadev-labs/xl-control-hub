@@ -7,7 +7,7 @@ use std::time::Duration;
 use avocado_hal::{ControlId, InputEvent};
 use serde_json::json;
 use xl_control_hub::Profile;
-use xl_control_hub::config::{OLED_OVERLAY_HOLD, PAGE_BANNER_HOLD};
+use xl_control_hub::config::{OLED_OVERLAY_HOLD, PAGE_BANNER_HOLD, TOUCH_STALE};
 use xl_control_hub::prk4::screen::{self, Screen};
 use xl_control_hub::prk4::{LinkBridge, Prk4Profile, SharedBridge};
 
@@ -28,7 +28,7 @@ fn text_helpers() {
     assert_eq!(screen::page_title(0), "01 SOUND");
     assert_eq!(screen::voice_title(3), "V4 HAT");
     assert_eq!(screen::home_info(false, None), "NO LINK");
-    assert_eq!(screen::home_info(true, None), "V1  V2  V3  V4");
+    assert_eq!(screen::home_info(true, None), "");
     assert_eq!(screen::home_info(true, Some([false, true, false, false])), "V1  --  V3  V4");
 }
 
@@ -38,7 +38,7 @@ fn banner_then_home_without_invented_values() {
     assert_eq!(profile.screen(0), Screen::Banner("PAGE 1/6".into()));
     let later = now + PAGE_BANNER_HOLD;
     profile.tick(later);
-    assert_eq!(profile.screen(0).lines(), vec!["PRK-4", "01 SOUND", "V1  V2  V3  V4"]);
+    assert_eq!(profile.screen(0).lines(), vec!["PRK-4", "01 SOUND", ""]);
     profile.enter(1);
     assert_eq!(profile.screen(1), Screen::Banner("PAGE 2/6".into()));
 }
@@ -57,4 +57,25 @@ fn touch_shows_voice_param_value_until_hold_after_release() {
     assert_eq!(profile.screen(0).lines()[0], "V1 KICK");
     profile.tick(t + OLED_OVERLAY_HOLD);
     assert!(matches!(profile.screen(0), Screen::Home { .. }));
+}
+
+#[test]
+fn lost_touch_off_expires_and_page_enter_clears_touch() {
+    let (mut profile, _bridge, now) = linked_profile();
+    let knob = ControlId::Encoder { row: 0, col: 0 };
+    profile.handle(0, &InputEvent::Touched { id: knob, on: true });
+    profile.tick(now + TOUCH_STALE - Duration::from_millis(1));
+    assert_eq!(profile.screen(0).lines()[0], "V1 KICK", "still held before the cap");
+    profile.tick(now + TOUCH_STALE);
+    assert!(matches!(profile.screen(0), Screen::Home { .. }), "expired without touch-off");
+
+    profile.handle(0, &InputEvent::Touched { id: knob, on: true });
+    profile.enter(1);
+    profile.handle(1, &InputEvent::Touched { id: ControlId::Encoder { row: 0, col: 1 }, on: false });
+    profile.handle(0, &InputEvent::Touched { id: knob, on: true });
+    profile.enter(0);
+    profile.handle(0, &InputEvent::Relative { id: knob, delta: 1 });
+    let t = now + TOUCH_STALE;
+    profile.tick(t + OLED_OVERLAY_HOLD);
+    assert!(matches!(profile.screen(0), Screen::Home { .. }), "page enter cleared the stuck touch");
 }

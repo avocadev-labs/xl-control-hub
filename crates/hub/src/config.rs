@@ -15,6 +15,9 @@ pub const OLED_FRAME_INTERVAL: Duration = Duration::from_millis(66);
 /// How long the OLED shows a touched or moved parameter.
 pub const OLED_OVERLAY_HOLD: Duration = Duration::from_millis(1500);
 
+/// A touched control with no touch or move for this long is treated as released (lost touch-off).
+pub const TOUCH_STALE: Duration = Duration::from_secs(10);
+
 /// How long the OLED shows the page name after page entry.
 pub const PAGE_BANNER_HOLD: Duration = Duration::from_millis(1000);
 

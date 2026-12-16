@@ -73,12 +73,17 @@ fn read_json(stream: &mut UnixStream) -> io::Result<Value> {
 pub struct LinkClient {
     stream: UnixStream,
     pub instance: Instance,
-    /// `changed`/`preset`/`mutes` events read while waiting for a reply.
+    /// Events (every frame that is not a reply) read while waiting for a reply.
     events: VecDeque<Value>,
 }
 
-fn is_event(frame: &Value) -> bool {
-    matches!(frame["type"].as_str(), Some("changed" | "preset" | "mutes"))
+/// The only Plugin → Hub frame types that answer a request (`docs/LINK_PROTOCOL.md`). Every
+/// other type is an event, so an event type added by a newer PRK-4 is queued, never taken as a
+/// reply (which would shift every later reply by one).
+const REPLY_TYPES: [&str; 4] = ["params", "value", "ok", "error"];
+
+fn is_reply(frame: &Value) -> bool {
+    frame["type"].as_str().is_some_and(|t| REPLY_TYPES.contains(&t))
 }
 
 impl LinkClient {
@@ -93,13 +98,13 @@ impl LinkClient {
         Ok(Self { stream, instance, events: VecDeque::new() })
     }
 
-    /// Sends a request and returns the next frame that is not a `changed`/`preset` event
+    /// Sends a request and returns the next reply frame
     /// (events that arrive in between are kept for [`Self::events`]).
     pub fn request(&mut self, request: &Value) -> io::Result<Value> {
         write_frame(&mut self.stream, request.to_string().as_bytes())?;
         loop {
             let reply = read_json(&mut self.stream)?;
-            if !is_event(&reply) {
+            if is_reply(&reply) {
                 return Ok(reply);
             }
             self.events.push_back(reply);
@@ -111,9 +116,7 @@ impl LinkClient {
     pub fn events(&mut self) -> io::Result<Vec<Value>> {
         while self.frame_waiting()? {
             let frame = read_json(&mut self.stream)?;
-            if is_event(&frame) {
-                self.events.push_back(frame);
-            }
+            self.events.push_back(frame);
         }
         Ok(self.events.drain(..).collect())
     }

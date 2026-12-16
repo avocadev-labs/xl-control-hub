@@ -1,10 +1,12 @@
-//! `Prk4Profile`: the PRK-4 SOUND and MIXER pages (docs/MIDI_CHART.md). All four voices at once, two columns
+//! `Prk4Profile`: the PRK-4 SOUND, MIXER and MOD pages (docs/MIDI_CHART.md). All four voices at once, two columns
 //! each. Values live in PRK-4 and come back over the link, so mouse, automation and preset changes
 //! update LEDs, OLED and fader takeover targets. The runner moves link traffic through a
 //! [`LinkBridge`]; the mapping math is in [`mapping`].
 
 pub mod mapping;
 pub mod mutes;
+pub mod pending;
+pub mod routes;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -18,9 +20,12 @@ use serde_json::{Value, json};
 use crate::config::{OLED_OVERLAY_HOLD, PAGE_BANNER_HOLD, PRK4_PENDING_SET, TRIG_FLASH};
 use crate::profile::{Action, Profile};
 use mapping::{
-    PAGES, Takeover, Target, VOICE_COLOURS, VOICES, VoiceButton, label, relative, step, target, voice_button, voice_of,
+    LFO_COLOUR, PAGES, RouteControl, Takeover, Target, VOICE_COLOURS, VOICES, VoiceButton, is_global, label, relative,
+    route_control, step, target, voice_button, voice_of,
 };
 use mutes::{Flags, MuteState};
+use pending::Reported;
+use routes::Route;
 
 /// Link values this close to a pending set count as its echo (one encoder step is 1/128).
 /// Exact echo matching relies on PRK-4's params having no `step_size`/skew (PRK-4 `params.rs`), so
@@ -57,7 +62,7 @@ impl LinkBridge {
         std::mem::take(&mut self.gets)
     }
 
-    /// Other requests to send in order (`mute`, `trig`).
+    /// Other requests to send in order (`mute`, `route`, `trig`).
     pub fn take_requests(&mut self) -> Vec<Value> {
         std::mem::take(&mut self.requests)
     }
@@ -117,6 +122,8 @@ pub struct Prk4Profile {
     /// A text overlay ("V2 MUTE ON") and until when it shows.
     message: Option<(String, Instant)>,
     mutes: MuteState,
+    /// LFO route per voice (MOD page); unknown until PRK-4 sends `routes`.
+    routes: Reported<Route>,
     trig_until: [Option<Instant>; VOICES],
     banner_until: Option<Instant>,
 }
@@ -135,6 +142,7 @@ impl Prk4Profile {
             overlay: None,
             message: None,
             mutes: MuteState::default(),
+            routes: Reported::default(),
             trig_until: [None; VOICES],
             banner_until: None,
         }
@@ -159,13 +167,23 @@ impl Prk4Profile {
                     self.mutes.report(on);
                 }
             }
+            Some("routes") => {
+                if let Some(routes) = routes::parse(&frame["routes"]) {
+                    self.routes.report(routes);
+                }
+            }
             Some("error") => {
-                let mute = &frame["request"];
-                if mute["type"] == "mute" {
-                    let voice = mute["voice"].as_u64().and_then(|v| usize::try_from(v).ok());
-                    if let Some(v) = voice.and_then(|v| v.checked_sub(1)) {
-                        self.mutes.refused(v);
+                let request = &frame["request"];
+                let voice = request["voice"].as_u64().and_then(|v| usize::try_from(v).ok());
+                let Some(v) = voice.and_then(|v| v.checked_sub(1)) else {
+                    return;
+                };
+                match request["type"].as_str() {
+                    Some("mute") => self.mutes.refused(v),
+                    Some("route") => {
+                        self.routes.refused(v);
                     }
+                    _ => {}
                 }
             }
             Some("preset") => {
@@ -302,6 +320,39 @@ impl Prk4Profile {
         }
     }
 
+    /// DEST or DEPTH moved `dir` steps on voice `voice` (DEST wraps on buttons, clamps on the
+    /// encoder). Ignored until PRK-4 reported its routes (an older PRK-4 never does).
+    fn on_route(&mut self, voice: usize, control: RouteControl, dir: i32, wrap: bool) {
+        let (true, Some(now)) = (self.routes.known(), self.now) else {
+            return;
+        };
+        let mut want = self.routes.shown();
+        let route = &mut want[voice];
+        *route = match control {
+            RouteControl::Dest => route.step_dest(dir, wrap),
+            RouteControl::Depth => route.step_depth(dir),
+        };
+        let route = *route;
+        self.say(match control {
+            RouteControl::Dest => format!("V{} LFO > {}", voice + 1, route.dest_label()),
+            RouteControl::Depth => format!("V{} DEPTH {}", voice + 1, route.depth_label()),
+        });
+        let mut bridge = self.bridge.borrow_mut();
+        for k in self.routes.go(want, now) {
+            bridge.requests.push(want[k].request(k));
+        }
+    }
+
+    /// DEST/DEPTH LEDs: dark until PRK-4 reported routes, dim while DEST is off.
+    fn route_led(&self, control: ControlId) -> Option<Option<Rgb>> {
+        let (voice, _) = route_control(self.page, control)?;
+        if !self.routes.known() {
+            return Some(None);
+        }
+        let colour = VOICE_COLOURS[voice];
+        Some(Some(if self.routes.shown()[voice].dest.is_some() { colour } else { colour.scaled(MUTED_DIM) }))
+    }
+
     /// Voice button LEDs (MIXER rows 1 and 2): dark until PRK-4 reported mutes; MUTE lit when muted, SOLO lit on
     /// the soloed voice, TRIG dim with a full flash on a hit.
     fn voice_button_led(&self, control: ControlId) -> Option<Option<Rgb>> {
@@ -323,6 +374,12 @@ impl Prk4Profile {
     }
 
     fn on_value_input(&mut self, event: &InputEvent) {
+        if let (Some((voice, control)), InputEvent::Relative { delta, .. }) =
+            (route_control(self.page, event.id()), event)
+        {
+            self.on_route(voice, control, i32::from(delta.signum()), false);
+            return;
+        }
         let Some(Target::Knob(id)) = target(self.page, event.id(), false) else {
             return;
         };
@@ -352,6 +409,10 @@ impl Prk4Profile {
             self.on_voice_button(voice, button);
             return;
         }
+        if let Some((voice, control)) = route_control(self.page, control) {
+            self.on_route(voice, control, if self.shift { -1 } else { 1 }, true);
+            return;
+        }
         let Some(Target::Step(id, dir)) = target(self.page, control, self.shift) else {
             return;
         };
@@ -363,14 +424,19 @@ impl Prk4Profile {
     }
 
     fn led(&self, control: ControlId) -> Option<Rgb> {
-        if let Some(led) = self.voice_button_led(control) {
+        if let Some(led) = self.voice_button_led(control).or_else(|| self.route_led(control)) {
             return led;
+        }
+        let target = target(self.page, control, self.shift)?;
+        if is_global(target.param()) {
+            // LFO ON/SYNC lit when on, WAVE always lit.
+            let off = matches!(target.param(), "lfo_on" | "lfo_sync") && self.value(target.param())? < 0.5;
+            return Some(if off { LFO_COLOUR.scaled(MUTED_DIM) } else { LFO_COLOUR });
         }
         let voice = voice_of(control)?;
         let colour = VOICE_COLOURS[voice];
         // A muted voice's column is dimmed.
         let colour = if self.mutes.muted(voice) { colour.scaled(MUTED_DIM) } else { colour };
-        let target = target(self.page, control, self.shift)?;
         match control {
             #[allow(clippy::cast_possible_truncation)]
             ControlId::Encoder { .. } => {
@@ -382,8 +448,11 @@ impl Prk4Profile {
     }
 
     fn draw_overlay(&self, canvas: &mut Canvas<'_>, control: ControlId, id: &str) {
-        let voice = voice_of(control).map_or(0, |v| v + 1);
-        canvas.text(0, 0, &format!("V{voice} {}", label(id)), 1, Ink::On);
+        let title = match voice_of(control) {
+            Some(v) if !is_global(id) => format!("V{} {}", v + 1, label(id)),
+            _ => label(id).to_owned(),
+        };
+        canvas.text(0, 0, &title, 1, Ink::On);
         let param = self.params.get(id).cloned().unwrap_or_default();
         canvas.text_centered(22, &param.shown(), 2, Ink::On);
         let hint = match control {
@@ -444,11 +513,13 @@ impl Profile for Prk4Profile {
         }
         if std::mem::take(&mut self.bridge.borrow_mut().reconnected) {
             self.mutes = MuteState::default();
+            self.routes = Reported::default();
             self.trig_until = [None; VOICES];
         }
         let frames = std::mem::take(&mut self.bridge.borrow_mut().incoming);
         frames.iter().for_each(|f| self.apply_frame(f));
         self.mutes.expire(now);
+        self.routes.expire(now);
         if self.overlay.as_ref().is_some_and(|(_, _, until)| now >= *until) {
             self.overlay = None;
         }
@@ -484,7 +555,9 @@ impl Profile for Prk4Profile {
         let mut canvas = Canvas::new(bitmap);
         let now = self.now;
         if let Some((text, _)) = &self.message {
-            canvas.text_centered(24, text, 2, Ink::On);
+            // Scale 2 fits 10 characters across the 128 px OLED.
+            let scale = if text.chars().count() <= 10 { 2 } else { 1 };
+            canvas.text_centered(24, text, scale, Ink::On);
         } else if let Some((control, id, _)) = &self.overlay {
             self.draw_overlay(&mut canvas, *control, id);
         } else if self.banner_until.zip(now).is_some_and(|(until, now)| now < until) {

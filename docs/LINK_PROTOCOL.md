@@ -28,6 +28,7 @@ Hub ↔ PRK-4 plugin instance, DECISIONS #3 and #6. Design, limits and security 
 | `changed` | `id`, `value` | subscribed: a parameter moved (panel, automation, preset load, Hub) |
 | `preset` | `rev` | subscribed: state or preset loaded (re-read with `list`) |
 | `mutes` | `on`: [bool ×4] | subscribed: right after a `subscribe` reply, then whenever a voice mute changes (panel, Hub, state or preset load); optional, H3b |
+| `routes` | `routes`: [{`dest`: null or a voice param name, `depth`: 0..7} ×4] | subscribed: right after `mutes` on subscribe, then whenever a voice's LFO route changes (panel, Hub, state or preset load); optional, H5 |
 
 Replies come in request order; `changed`/`preset` may arrive between them.
 
@@ -39,11 +40,14 @@ Replies come in request order; `changed`/`preset` may arrive between them.
 | `set` | `id`, `value` (normalized 0..1, clamped) |
 | `subscribe` | `on` (default true) |
 | `mute` | `voice` (1..4), `on` (bool): the panel's per-voice mute, saved with the pattern; replies `ok` (optional, H3b) |
+| `route` | `voice` (1..4), `dest` (`null` = off, or `tune`/`decay`/`p1`/`p2`/`cut`/`drive`/`send`/`level`), `depth` (0..7 → 0.1..0.8): the voice's LFO route, saved with the pattern (no host param); unknown dest or depth is `bad request: ...`; replies `ok` (optional, H5) |
 | `trig` | `voice` (1..4), `velocity` (above 0 up to 1, default 1; 0 or less is `bad request: ...`, as MIDI velocity 0 is a note-off; accent at the MIDI note-on threshold): hit the voice now; replies `ok` (optional, H3b) |
 
 `mute` and `trig` are optional v1 additions (protocol stays v1). An older PRK-4 answers them
 `bad request: ...` and never sends `mutes`; the Hub only uses them after a `mutes` event, so its
 MUTE/TRIG/SOLO buttons stay dark there. Both reply `busy` when PRK-4's audio queue is full.
+`route` (H5) works the same way: the Hub's DEST/DEPTH controls stay dark until a `routes` event,
+and `busy`, an error or no echo within 1 s reverts them to the last reported route.
 
 ## Values and ids
 - `id` = the nih-plug parameter id, frozen in PRK-4 `tests/snapshots/param_ids.txt` (e.g. `tune_1`).

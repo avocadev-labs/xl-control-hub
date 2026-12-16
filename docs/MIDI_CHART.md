@@ -69,3 +69,31 @@ as SOUND. No pan: PRK-4 has a mono output.
 | Button row 2, B | `filter_n` | VCF LP → BP → HP (cycles); SHIFT: dark (PRK-4's filter has no off/bypass) |
 
 MUTE/SOLO state is shared with SOUND (same rules as H3b: dark until PRK-4 sent `mutes`).
+
+## PRK-4 · MOD
+
+Page 3 (Page ▸ from MIXER; menu colour #b07cff). Approved mock-up (2026-12-16):
+https://claude.ai/artifact/Fy4uDnnespVVrpkkGQZQ5G. Same voice columns and colours as SOUND.
+DEST/DEPTH are each voice's LFO route, saved with PRK-4's pattern (link `route` / `routes`, not
+host params).
+
+| Control | Param id | Behaviour |
+|---|---|---|
+| Encoder row 1, A | link `route` dest | DEST, one step per turn event: off → tune → decay → p1 → p2 → cut → drive → send → level, clamps at the ends. OLED `V2 LFO > CUT`. LED dim while DEST is off |
+| Encoder row 1, B | link `route` depth | DEPTH 0.1..0.8 (8 steps), clamps. OLED `V2 DEPTH 0.4`. LED dim while DEST is off |
+| Encoder row 2, A / B | `p1_n` / `p2_n` | relative, 1/128 per detent |
+| Encoder row 3, A / B | `cut_n` / `decay_n` | relative |
+| Fader 1 | `lfo_rate` | global, soft takeover. OLED `LFO RATE` + PRK-4's text |
+| Fader 2 | `lfo_level` | global (MOD LEVEL), soft takeover |
+| Faders 3-8 | — | dark |
+| Button row 1, A | link `route` dest | DEST ▸ (wraps level → off); SHIFT: ◂ DEST |
+| Button row 1, B | link `mute` | MUTE; SHIFT: SOLO (as SOUND) |
+| Button row 2, col 1 | `lfo_on` | toggle (purple, lit when on) |
+| Button row 2, col 2 | `lfo_sync` | toggle (purple, lit when on) |
+| Button row 2, col 3 | `lfo_wave` | WAVE ▸ (wraps); SHIFT: ◂ WAVE (purple) |
+| Button row 2, col 4 | — | dark |
+| Button row 2, cols 5-8 | link `trig` | TRIG V1..V4, with or without SHIFT |
+
+DEST/DEPTH stay dark and do nothing until PRK-4 sent `routes` (an older PRK-4 never does), are
+forgotten on a new connection, and revert to PRK-4's last report on `busy`/error or no echo
+within 1 s (the same pending logic as mutes, `prk4/pending.rs`).

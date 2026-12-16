@@ -1,4 +1,4 @@
-//! Pure SOUND and MIXER page mapping: which control drives which PRK-4 parameter, and the value math
+//! Pure SOUND, MIXER and MOD page mapping: which control drives which PRK-4 parameter, and the value math
 //! (relative encoders, stepped switches, fader soft takeover). No I/O, so it is unit tested.
 
 use avocado_hal::{ControlId, Rgb};
@@ -14,17 +14,27 @@ pub const VOICE_COLOURS: [Rgb; VOICES] =
 pub const SOUND: usize = 0;
 /// Page index of MIXER.
 pub const MIXER: usize = 1;
+/// Page index of MOD.
+pub const MOD: usize = 2;
 /// Page names, by index.
-pub const PAGES: [&str; 2] = ["SOUND", "MIXER"];
+pub const PAGES: [&str; 3] = ["SOUND", "MIXER", "MOD"];
+
+/// Colour of the global LFO controls (MOD menu colour).
+pub const LFO_COLOUR: Rgb = Rgb(0xb0, 0x7c, 0xff);
 
 /// Per page: encoder rows 1-3 of column A, then of column B (PRK-4 ids without the `_<voice>`
-/// suffix). `None` = dark: MIXER's LFO depth slot, because PRK-4 has only a global `lfo_level`.
-const ENCODERS: [[[Option<&str>; 3]; 2]; 2] = [
+/// suffix). `None` = dark: MIXER's LFO depth slot, because PRK-4 has only a global `lfo_level`;
+/// on MOD, row 1 is DEST/DEPTH ([`route_control`]).
+const ENCODERS: [[[Option<&str>; 3]; 2]; 3] = [
     [[Some("tune"), Some("decay"), Some("p1")], [Some("p2"), Some("drive"), Some("send")]],
     [[Some("drive"), Some("cut"), Some("decay")], [Some("send"), None, Some("tune")]],
+    [[None, Some("p1"), Some("cut")], [None, Some("p2"), Some("decay")]],
 ];
 
-/// Per page: fader of column A, column B.
+/// MOD faders 1-2 (global; faders 3-8 are dark).
+const MOD_FADERS: [&str; 2] = ["lfo_rate", "lfo_level"];
+
+/// SOUND and MIXER: fader of column A, column B.
 const FADERS: [[&str; 2]; 2] = [["cut", "level"], ["send", "level"]];
 
 /// Normalized change per encoder detent (128 detents end to end).
@@ -89,21 +99,51 @@ pub enum VoiceButton {
 
 /// Voice (0-based) and job of a voice button on `page`, `None` for any other control.
 /// SOUND: row 2 B = MUTE, SHIFT row 2 A/B = TRIG/SOLO. MIXER: row 1 A/B = MUTE/SOLO (SHIFT:
-/// MUTE all / SOLO clear), row 2 A = TRIG with or without SHIFT.
+/// MUTE all / SOLO clear), row 2 A = TRIG with or without SHIFT. MOD: row 1 B = MUTE (SHIFT SOLO),
+/// row 2 columns 5-8 = TRIG V1..V4.
 pub fn voice_button(page: usize, id: ControlId, shift: bool) -> Option<(usize, VoiceButton)> {
     let ControlId::Button { row, col } = id else {
         return None;
     };
+    if page == MOD && row == 1 {
+        let voice = usize::from(col.checked_sub(4)?);
+        return (voice < VOICES).then_some((voice, VoiceButton::Trig));
+    }
     let (voice, side) = voice_side(col)?;
     let button = match (page, row, side, shift) {
-        (SOUND, 1, 1, false) | (MIXER, 0, 0, false) => VoiceButton::Mute,
+        (SOUND, 1, 1, false) | (MIXER, 0, 0, false) | (MOD, 0, 1, false) => VoiceButton::Mute,
         (SOUND, 1, 0, true) | (MIXER, 1, 0, _) => VoiceButton::Trig,
-        (SOUND, 1, 1, true) | (MIXER, 0, 1, false) => VoiceButton::Solo,
+        (SOUND, 1, 1, true) | (MIXER, 0, 1, false) | (MOD, 0, 1, true) => VoiceButton::Solo,
         (MIXER, 0, 0, true) => VoiceButton::MuteAll,
         (MIXER, 0, 1, true) => VoiceButton::SoloClear,
         _ => return None,
     };
     Some((voice, button))
+}
+
+/// MOD page route controls: DEST (encoder row 1 A, button row 1 A) and DEPTH (encoder row 1 B).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RouteControl {
+    Dest,
+    Depth,
+}
+
+/// Voice (0-based) and route control of `id` on `page`, `None` for any other control.
+pub fn route_control(page: usize, id: ControlId) -> Option<(usize, RouteControl)> {
+    if page != MOD {
+        return None;
+    }
+    let (voice, side) = match id {
+        ControlId::Encoder { row: 0, col } => voice_side(col)?,
+        ControlId::Button { row: 0, col } => voice_side(col).filter(|&(_, side)| side == 0)?,
+        _ => return None,
+    };
+    Some((voice, if side == 0 { RouteControl::Dest } else { RouteControl::Depth }))
+}
+
+/// Whether `param` is one of PRK-4's global LFO params (no voice).
+pub fn is_global(param: &str) -> bool {
+    param.starts_with("lfo_")
 }
 
 /// What `id` drives on `page` with Shift held or not; `None` = not a parameter (MUTE, TRIG, SOLO
@@ -116,10 +156,23 @@ pub fn target(page: usize, id: ControlId, shift: bool) -> Option<Target> {
             let base = (*encoders[side].get(usize::from(row))?)?;
             Some(Target::Knob(param_id(base, voice)))
         }
+        ControlId::Fader(col) if page == MOD => {
+            MOD_FADERS.get(usize::from(col)).map(|id| Target::Knob((*id).to_owned()))
+        }
         ControlId::Fader(col) => {
             let (voice, side) = voice_side(col)?;
             Some(Target::Knob(param_id(FADERS[page][side], voice)))
         }
+        ControlId::Button { row: 1, col } if page == MOD => {
+            let (id, dir) = match col {
+                0 => ("lfo_on", 1),
+                1 => ("lfo_sync", 1),
+                2 => ("lfo_wave", if shift { -1 } else { 1 }),
+                _ => return None,
+            };
+            Some(Target::Step(id.to_owned(), dir))
+        }
+        ControlId::Button { row: 0, .. } if page == MOD => None,
         ControlId::Button { row: 0, col } if page == SOUND => {
             let (voice, side) = voice_side(col)?;
             let base = if side == 0 { "algo" } else { "mode" };
@@ -136,7 +189,8 @@ pub fn target(page: usize, id: ControlId, shift: bool) -> Option<Target> {
 
 /// Short OLED label of a parameter id (`p1_3` -> `PARAM 1`).
 pub fn label(param: &str) -> &'static str {
-    match param.rsplit_once('_').map_or(param, |(base, _)| base) {
+    let base = if is_global(param) { param } else { param.rsplit_once('_').map_or(param, |(base, _)| base) };
+    match base {
         "tune" => "TUNE",
         "decay" => "DECAY",
         "p1" => "PARAM 1",
@@ -148,6 +202,11 @@ pub fn label(param: &str) -> &'static str {
         "algo" => "ALGO",
         "mode" => "MODE",
         "filter" => "VCF",
+        "lfo_rate" => "LFO RATE",
+        "lfo_level" => "MOD LEVEL",
+        "lfo_on" => "LFO",
+        "lfo_sync" => "LFO SYNC",
+        "lfo_wave" => "LFO WAVE",
         _ => "?",
     }
 }

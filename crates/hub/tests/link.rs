@@ -33,6 +33,16 @@ fn fake_prk4(dir: &Path, key: &str, track: Option<&str>) -> (PathBuf, JoinHandle
 }
 
 fn fake_prk4_counted(dir: &Path, key: &str, track: Option<&str>) -> (PathBuf, JoinHandle<()>, Connections) {
+    let (path, thread, connections, _) = fake_prk4_logged(dir, key, track);
+    (path, thread, connections)
+}
+
+/// Request types a fake instance received, in order.
+type RequestLog = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+
+fn fake_prk4_logged(dir: &Path, key: &str, track: Option<&str>) -> (PathBuf, JoinHandle<()>, Connections, RequestLog) {
+    let log = RequestLog::default();
+    let writer = log.clone();
     let path = dir.join(format!("{key}.sock"));
     let connections = Connections::default();
     let counter = connections.clone();
@@ -46,9 +56,11 @@ fn fake_prk4_counted(dir: &Path, key: &str, track: Option<&str>) -> (PathBuf, Jo
             if write_frame(&mut stream, hello.to_string().as_bytes()).is_err() {
                 continue;
             }
+            let writer = writer.clone();
             std::thread::spawn(move || {
                 while let Ok(frame) = read_frame(&mut stream) {
                     let req: Value = serde_json::from_slice(&frame).unwrap_or_default();
+                    writer.lock().expect("log").push(req["type"].as_str().unwrap_or_default().to_owned());
                     if req["type"] == "hang" {
                         let _ = std::io::Write::write_all(&mut stream, &[0, 0, 0, 9, b'{']);
                         std::thread::sleep(Duration::from_secs(5));
@@ -60,7 +72,7 @@ fn fake_prk4_counted(dir: &Path, key: &str, track: Option<&str>) -> (PathBuf, Jo
             });
         }
     });
-    (path, thread, connections)
+    (path, thread, connections, log)
 }
 
 fn scan(link: &mut LinkManager, at: &mut Instant) {
@@ -190,6 +202,28 @@ fn service_runs_the_link_off_the_caller_thread() {
     let stopped = Instant::now();
     drop(service);
     assert!(stopped.elapsed() < Duration::from_secs(1), "drop joins promptly");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn picking_another_instance_is_a_new_connection() {
+    let dir = temp_dir("repick");
+    let (a, b) = (key(1), key(2));
+    let (_pa, _ta, _ca, log_a) = fake_prk4_logged(&dir, &a, None);
+    let (_pb, _tb, _cb, log_b) = fake_prk4_logged(&dir, &b, None);
+    let service = LinkService::start(dir.clone()).expect("start");
+    assert!(wait_for(&service, |u| matches!(u, LinkUpdate::Instances { list, .. } if list.len() == 2)).is_some());
+    service.pick(&a);
+    assert!(wait_for(&service, |u| *u == LinkUpdate::Connected).is_some(), "A connected");
+    service.pick(&b);
+    assert!(wait_for(&service, |u| *u == LinkUpdate::Connected).is_some(), "B connected");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while log_b.lock().expect("log").len() < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(*log_b.lock().expect("log"), ["subscribe", "list"], "B subscribed and listed");
+    assert_eq!(*log_a.lock().expect("log"), ["subscribe", "list"]);
+    drop(service);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

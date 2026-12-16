@@ -27,6 +27,7 @@ Hub ↔ PRK-4 plugin instance, DECISIONS #3 and #6. Design, limits and security 
 | `error` | `message` (`unknown param <id>`, `panel-closed`, `busy`, `bad request: ...`) | failed request; invalid JSON or an unknown `type` gives `bad request: ...` and the connection stays open |
 | `changed` | `id`, `value` | subscribed: a parameter moved (panel, automation, preset load, Hub) |
 | `preset` | `rev` | subscribed: state or preset loaded (re-read with `list`) |
+| `mutes` | `on`: [bool ×4] | subscribed: right after a `subscribe` reply, then whenever a voice mute changes (panel, Hub, state or preset load); optional, H3b |
 
 Replies come in request order; `changed`/`preset` may arrive between them.
 
@@ -37,6 +38,12 @@ Replies come in request order; `changed`/`preset` may arrive between them.
 | `get` | `id` |
 | `set` | `id`, `value` (normalized 0..1, clamped) |
 | `subscribe` | `on` (default true) |
+| `mute` | `voice` (1..4), `on` (bool): the panel's per-voice mute, saved with the pattern; replies `ok` (optional, H3b) |
+| `trig` | `voice` (1..4), `velocity` (above 0 up to 1, default 1; 0 or less is `bad request: ...`, as MIDI velocity 0 is a note-off; accent at the MIDI note-on threshold): hit the voice now; replies `ok` (optional, H3b) |
+
+`mute` and `trig` are optional v1 additions (protocol stays v1). An older PRK-4 answers them
+`bad request: ...` and never sends `mutes`; the Hub only uses them after a `mutes` event, so its
+MUTE/TRIG/SOLO buttons stay dark there. Both reply `busy` when PRK-4's audio queue is full.
 
 ## Values and ids
 - `id` = the nih-plug parameter id, frozen in PRK-4 `tests/snapshots/param_ids.txt` (e.g. `tune_1`).

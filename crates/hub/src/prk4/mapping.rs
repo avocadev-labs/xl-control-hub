@@ -61,8 +61,33 @@ pub fn voice_of(id: ControlId) -> Option<usize> {
     }
 }
 
-/// What `id` drives with Shift held or not; `None` = unassigned (MUTE, TRIG, SOLO: PRK-4 has no
-/// mute parameter and the link has no trigger, see docs/MIDI_CHART.md).
+/// Row-2 voice buttons that are not parameters (link `mute` / `trig`, Hub-side SOLO).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VoiceButton {
+    /// Column B: toggle the voice's mute.
+    Mute,
+    /// SHIFT + column A: hit the voice.
+    Trig,
+    /// SHIFT + column B: solo the voice (Hub-side).
+    Solo,
+}
+
+/// Voice (0-based) and job of a row-2 voice button, `None` for any other control.
+pub fn voice_button(id: ControlId, shift: bool) -> Option<(usize, VoiceButton)> {
+    let ControlId::Button { row: 1, col } = id else {
+        return None;
+    };
+    let (voice, side) = voice_side(col)?;
+    match (side, shift) {
+        (1, false) => Some((voice, VoiceButton::Mute)),
+        (0, true) => Some((voice, VoiceButton::Trig)),
+        (1, true) => Some((voice, VoiceButton::Solo)),
+        _ => None,
+    }
+}
+
+/// What `id` drives with Shift held or not; `None` = not a parameter (MUTE, TRIG, SOLO are
+/// [`voice_button`]s).
 pub fn target(id: ControlId, shift: bool) -> Option<Target> {
     match id {
         ControlId::Encoder { row, col } => {

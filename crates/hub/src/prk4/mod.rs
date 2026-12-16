@@ -4,6 +4,7 @@
 //! [`LinkBridge`]; the mapping math is in [`mapping`].
 
 pub mod mapping;
+pub mod mutes;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -12,11 +13,14 @@ use std::time::Instant;
 
 use avocado_display::canvas::{Canvas, Ink};
 use avocado_hal::{Bitmap, ControlId, InputEvent, Nav, Rgb};
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::config::{OLED_OVERLAY_HOLD, PAGE_BANNER_HOLD, PRK4_PENDING_SET};
+use crate::config::{OLED_OVERLAY_HOLD, PAGE_BANNER_HOLD, PRK4_PENDING_SET, TRIG_FLASH};
 use crate::profile::{Action, Profile};
-use mapping::{Takeover, Target, VOICE_COLOURS, VOICES, label, relative, step, target, voice_of};
+use mapping::{
+    Takeover, Target, VOICE_COLOURS, VOICES, VoiceButton, label, relative, step, target, voice_button, voice_of,
+};
+use mutes::{Flags, MuteState};
 
 const PAGES: [&str; 1] = ["SOUND"];
 
@@ -31,7 +35,9 @@ pub struct LinkBridge {
     incoming: Vec<Value>,
     sets: Vec<(String, f64)>,
     gets: Vec<String>,
+    requests: Vec<Value>,
     relist: bool,
+    reconnected: bool,
 }
 
 /// The bridge shared by the runner and the profile (both on the controller thread).
@@ -53,9 +59,22 @@ impl LinkBridge {
         std::mem::take(&mut self.gets)
     }
 
+    /// Other requests to send in order (`mute`, `trig`).
+    pub fn take_requests(&mut self) -> Vec<Value> {
+        std::mem::take(&mut self.requests)
+    }
+
     /// True once after a `preset` event: the runner should send `list` again.
     pub fn take_relist(&mut self) -> bool {
         std::mem::take(&mut self.relist)
+    }
+
+    /// A new connection (reconnect or another instance picked): state learned from the old one
+    /// is dropped, and so are frames still queued from the old connection (updates arrive in order
+    /// on one channel, so everything queued before this belongs to the old one).
+    pub fn reconnected(&mut self) {
+        self.reconnected = true;
+        self.incoming.clear();
     }
 
     fn queue_set(&mut self, id: &str, value: f64) {
@@ -96,6 +115,10 @@ pub struct Prk4Profile {
     shift: bool,
     now: Option<Instant>,
     overlay: Option<(ControlId, String, Instant)>,
+    /// A text overlay ("V2 MUTE ON") and until when it shows.
+    message: Option<(String, Instant)>,
+    mutes: MuteState,
+    trig_until: [Option<Instant>; VOICES],
     banner_until: Option<Instant>,
 }
 
@@ -110,6 +133,9 @@ impl Prk4Profile {
             shift: false,
             now: None,
             overlay: None,
+            message: None,
+            mutes: MuteState::default(),
+            trig_until: [None; VOICES],
             banner_until: None,
         }
     }
@@ -128,7 +154,22 @@ impl Prk4Profile {
                 }
             }
             Some("value" | "changed") => self.update(frame),
+            Some("mutes") => {
+                if let Some(on) = flags(&frame["on"]) {
+                    self.mutes.report(on);
+                }
+            }
+            Some("error") => {
+                let mute = &frame["request"];
+                if mute["type"] == "mute" {
+                    let voice = mute["voice"].as_u64().and_then(|v| usize::try_from(v).ok());
+                    if let Some(v) = voice.and_then(|v| v.checked_sub(1)) {
+                        self.mutes.refused(v);
+                    }
+                }
+            }
             Some("preset") => {
+                self.mutes.end_solo();
                 // PRK-4 sends no `changed` for a preset load, so pending sets must not mask its values.
                 self.pending.clear();
                 self.bridge.borrow_mut().relist = true;
@@ -208,7 +249,63 @@ impl Prk4Profile {
     fn show(&mut self, control: ControlId, param: &str) {
         if let Some(now) = self.now {
             self.overlay = Some((control, param.to_owned(), now + OLED_OVERLAY_HOLD));
+            self.message = None;
         }
+    }
+
+    fn say(&mut self, text: String) {
+        if let Some(now) = self.now {
+            self.message = Some((text, now + OLED_OVERLAY_HOLD));
+            self.overlay = None;
+        }
+    }
+
+    /// MUTE, TRIG, SOLO. Ignored until PRK-4 reported its mutes (an older PRK-4 never does).
+    fn on_voice_button(&mut self, voice: usize, button: VoiceButton) {
+        let (true, Some(now)) = (self.mutes.known(), self.now) else {
+            return;
+        };
+        let requests = match button {
+            VoiceButton::Trig => {
+                self.trig_until[voice] = self.now.map(|now| now + TRIG_FLASH);
+                self.bridge.borrow_mut().requests.push(json!({"type": "trig", "voice": voice + 1, "velocity": 1.0}));
+                return;
+            }
+            VoiceButton::Mute => {
+                let requests = self.mutes.toggle_mute(voice, now);
+                let state = if self.mutes.muted(voice) { "ON" } else { "OFF" };
+                self.say(format!("V{} MUTE {state}", voice + 1));
+                requests
+            }
+            VoiceButton::Solo => {
+                let requests = self.mutes.toggle_solo(voice, now);
+                let state = if self.mutes.solo() == Some(voice) { "ON" } else { "OFF" };
+                self.say(format!("V{} SOLO {state}", voice + 1));
+                requests
+            }
+        };
+        let mut bridge = self.bridge.borrow_mut();
+        for (k, on) in requests {
+            bridge.requests.push(json!({"type": "mute", "voice": k + 1, "on": on}));
+        }
+    }
+
+    /// Row-2 voice button LEDs: dark until PRK-4 reported mutes; MUTE lit when muted, SOLO lit on
+    /// the soloed voice, TRIG dim with a full flash on a hit.
+    fn voice_button_led(&self, control: ControlId) -> Option<Option<Rgb>> {
+        let (voice, button) = voice_button(control, self.shift)?;
+        if !self.mutes.known() {
+            return Some(None);
+        }
+        let colour = VOICE_COLOURS[voice];
+        Some(match button {
+            VoiceButton::Mute => self.mutes.muted(voice).then_some(colour),
+            VoiceButton::Solo => (self.mutes.solo() == Some(voice)).then_some(colour),
+            VoiceButton::Trig => {
+                let flashing = self.trig_until[voice].zip(self.now).is_some_and(|(until, now)| now < until);
+                Some(if flashing { colour } else { colour.scaled(MUTED_DIM) })
+            }
+        })
     }
 
     fn on_value_input(&mut self, event: &InputEvent) {
@@ -232,6 +329,10 @@ impl Prk4Profile {
     }
 
     fn on_press(&mut self, control: ControlId) {
+        if let Some((voice, button)) = voice_button(control, self.shift) {
+            self.on_voice_button(voice, button);
+            return;
+        }
         let Some(Target::Step(id, dir)) = target(control, self.shift) else {
             return;
         };
@@ -243,7 +344,13 @@ impl Prk4Profile {
     }
 
     fn led(&self, control: ControlId) -> Option<Rgb> {
-        let colour = VOICE_COLOURS[voice_of(control)?];
+        if let Some(led) = self.voice_button_led(control) {
+            return led;
+        }
+        let voice = voice_of(control)?;
+        let colour = VOICE_COLOURS[voice];
+        // A muted voice's column is dimmed.
+        let colour = if self.mutes.muted(voice) { colour.scaled(MUTED_DIM) } else { colour };
         let target = target(control, self.shift)?;
         match control {
             #[allow(clippy::cast_possible_truncation)]
@@ -268,6 +375,22 @@ impl Prk4Profile {
             draw_arrow(canvas, 64, 54, up);
         }
     }
+}
+
+/// LED brightness of a muted voice's controls and of an idle TRIG button.
+const MUTED_DIM: f32 = 0.2;
+
+/// Four booleans from a `mutes` event.
+fn flags(value: &Value) -> Option<Flags> {
+    let list = value.as_array()?;
+    let mut out = Flags::default();
+    if list.len() != out.len() {
+        return None;
+    }
+    for (slot, v) in out.iter_mut().zip(list) {
+        *slot = v.as_bool()?;
+    }
+    Some(out)
 }
 
 /// A filled 9 px wide, 5 px high triangle at (`cx`, `cy`): ▲ when `up`, ▼ otherwise.
@@ -299,10 +422,18 @@ impl Profile for Prk4Profile {
         if first {
             self.banner_until = Some(now + PAGE_BANNER_HOLD);
         }
+        if std::mem::take(&mut self.bridge.borrow_mut().reconnected) {
+            self.mutes = MuteState::default();
+            self.trig_until = [None; VOICES];
+        }
         let frames = std::mem::take(&mut self.bridge.borrow_mut().incoming);
         frames.iter().for_each(|f| self.apply_frame(f));
+        self.mutes.expire(now);
         if self.overlay.as_ref().is_some_and(|(_, _, until)| now >= *until) {
             self.overlay = None;
+        }
+        if self.message.as_ref().is_some_and(|(_, until)| now >= *until) {
+            self.message = None;
         }
     }
 
@@ -331,7 +462,9 @@ impl Profile for Prk4Profile {
     fn draw(&self, page: usize, bitmap: &mut Bitmap) {
         let mut canvas = Canvas::new(bitmap);
         let now = self.now;
-        if let Some((control, id, _)) = &self.overlay {
+        if let Some((text, _)) = &self.message {
+            canvas.text_centered(24, text, 2, Ink::On);
+        } else if let Some((control, id, _)) = &self.overlay {
             self.draw_overlay(&mut canvas, *control, id);
         } else if self.banner_until.zip(now).is_some_and(|(until, now)| now < until) {
             canvas.text_centered(24, PAGES[page], 2, Ink::On);

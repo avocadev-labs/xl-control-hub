@@ -24,8 +24,8 @@ automation and preset loads update LEDs, the OLED and fader targets. Nothing is 
 | Fader B | `level_n` | absolute CC | as above |
 | Button row 1, A | `algo_n` | button CC | ALGO ▸: next position (wraps); SHIFT: ◂ ALGO |
 | Button row 1, B | `mode_n` | button CC | MODE ▸: next position (wraps); SHIFT: ◂ MODE |
-| Button row 2, A | `filter_n` | button CC | VCF LP → BP → HP (cycles); SHIFT (TRIG): unassigned |
-| Button row 2, B | none | button CC | MUTE: unassigned; SHIFT (SOLO): unassigned |
+| Button row 2, A | `filter_n` | button CC | VCF LP → BP → HP (cycles); SHIFT: TRIG (link `trig`, velocity 1; LED dim voice colour, full for 120 ms on a hit) |
+| Button row 2, B | link `mute` | button CC | MUTE toggle (LED lit = muted; the muted voice's other LEDs dim); SHIFT: SOLO (Hub-side, LED lit on the soloed voice) |
 
 Stepped params (ALGO, MODE, VCF) step through PRK-4's `steps` (positions = steps + 1) and wrap at
 the ends: forward from the last position goes to the first, SHIFT back from the first to the last.
@@ -35,9 +35,14 @@ param (latest value wins) on the link thread. A set equal to the current value i
 While you keep turning or moving a control you own it: automation on that same parameter is
 ignored until ~200 ms after you stop. A preset load clears this and its values are taken at once.
 
-**Unassigned (H3b):** PRK-4 has no mute parameter (`param_ids.txt`: per voice only tune, decay,
-p1, p2, cut, filter, drive, send, level, algo, mode) and link v1 has no trigger message. H3b needs
-in PRK-4: a `mute_n` BoolParam per voice (host-automatable, applied in the voice mixer) and a link
-`trig` request (`{"type":"trig","voice":n,"velocity":0..1}`, queued to the audio thread like a
-MIDI note); then MUTE toggles `mute_n`, SOLO mutes the other three and restores their earlier
-states, TRIG sends `trig`.
+**MUTE, TRIG, SOLO (H3b):** mute is PRK-4's own per-voice mute (the panel's SHIFT + black key,
+saved with the pattern), not a host parameter; the Hub reaches it with the link `mute` request and
+follows it through `mutes` events (panel, preset load, Hub). SOLO is Hub-side: soloing voice n
+mutes the other three and remembers their states; SOLO on the soloed voice restores them; SOLO on
+another voice moves the solo (the remembered states stay); any mute change while soloed (MUTE
+button, PRK-4 panel) ends solo without restoring, and so does every preset load, even one whose
+mutes happen to equal the solo pattern. A `mute` PRK-4 refuses (e.g. `busy`) or does not confirm
+within ~200 ms shows PRK-4's last reported state again (and ends solo). The OLED shows `V2 MUTE ON`,
+`V3 SOLO OFF` etc. for 1.5 s. The three buttons stay dark and do nothing until PRK-4 sent `mutes`
+(an older PRK-4 never does), and go dark again on every new connection (reconnect or another
+PRK-4 picked) until that PRK-4 sends `mutes`, so no state or solo carries over between instances.

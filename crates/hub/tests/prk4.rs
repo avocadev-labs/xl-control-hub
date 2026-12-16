@@ -7,7 +7,11 @@ use std::time::Instant;
 use avocado_hal::{ControlId, InputEvent, Nav};
 use serde_json::json;
 use xl_control_hub::Profile;
-use xl_control_hub::prk4::mapping::{Takeover, Target, VOICE_COLOURS, label, relative, step, target};
+use xl_control_hub::config::{PRK4_MUTE_PENDING, PRK4_PENDING_SET};
+use xl_control_hub::prk4::mapping::{
+    Takeover, Target, VOICE_COLOURS, VoiceButton, label, relative, step, target, voice_button,
+};
+use xl_control_hub::prk4::mutes::{Flags, MuteState};
 use xl_control_hub::prk4::{LinkBridge, Prk4Profile, SharedBridge};
 
 fn enc(row: u8, col: u8) -> ControlId {
@@ -41,11 +45,84 @@ fn columns_map_to_voices_and_params() {
 }
 
 #[test]
-fn mute_trig_solo_are_unassigned() {
+fn mute_trig_solo_are_voice_buttons_not_params() {
     assert_eq!(target(btn(1, 1), false), None, "MUTE");
     assert_eq!(target(btn(1, 0), true), None, "TRIG");
     assert_eq!(target(btn(1, 1), true), None, "SOLO");
     assert_eq!(target(ControlId::Nav(Nav::PageUp), false), None);
+    assert_eq!(voice_button(btn(1, 3), false), Some((1, VoiceButton::Mute)));
+    assert_eq!(voice_button(btn(1, 4), true), Some((2, VoiceButton::Trig)));
+    assert_eq!(voice_button(btn(1, 7), true), Some((3, VoiceButton::Solo)));
+    assert_eq!(voice_button(btn(1, 0), false), None, "VCF");
+    assert_eq!(voice_button(btn(0, 1), false), None);
+}
+
+fn known(on: Flags) -> MuteState {
+    let mut m = MuteState::default();
+    m.report(on);
+    m
+}
+
+#[test]
+fn mute_toggles_and_waits_for_prk4() {
+    let now = Instant::now();
+    let mut m = MuteState::default();
+    assert!(m.toggle_mute(0, now).is_empty(), "nothing before PRK-4 reports mutes");
+    m.report([false; 4]);
+    assert_eq!(m.toggle_mute(1, now), vec![(1, true)]);
+    assert!(m.muted(1));
+    m.report([false; 4]); // stale, sent before PRK-4 applied ours
+    assert!(m.muted(1));
+    m.report([false, true, false, false]);
+    assert_eq!(m.toggle_mute(1, now), vec![(1, false)]);
+}
+
+#[test]
+fn solo_mutes_others_moves_and_restores() {
+    let now = Instant::now();
+    let mut m = known([false, true, false, false]);
+    assert_eq!(m.toggle_solo(2, now), vec![(0, true), (3, true)]);
+    assert_eq!(m.solo(), Some(2));
+    m.report([true, true, false, false]); // part-way echo
+    assert_eq!(m.solo(), Some(2));
+    m.report([true, true, false, true]);
+    assert_eq!(m.toggle_solo(0, now), vec![(0, false), (2, true)], "solo moves");
+    m.report([false, true, true, true]);
+    assert_eq!(m.toggle_solo(0, now), vec![(2, false), (3, false)], "un-solo restores");
+    assert_eq!(m.solo(), None);
+    assert!(m.muted(1) && !m.muted(0) && !m.muted(2) && !m.muted(3), "earlier states restored");
+}
+
+#[test]
+fn outside_mute_change_ends_solo_without_restoring() {
+    let now = Instant::now();
+    let mut m = known([false; 4]);
+    m.toggle_solo(0, now);
+    m.report([false, true, true, true]);
+    m.report([false, false, true, true]); // panel unmuted voice 2
+    assert_eq!(m.solo(), None);
+    assert!(!m.muted(1) && m.muted(2));
+    let mut m = known([false; 4]);
+    m.toggle_solo(0, now);
+    m.toggle_mute(3, now);
+    assert_eq!(m.solo(), None, "own MUTE also ends solo");
+}
+
+#[test]
+fn profile_sends_mute_and_trig_and_lights_leds() {
+    let (mut profile, bridge, now) = profile_with_params();
+    profile.handle(0, &InputEvent::Pressed(btn(1, 1)));
+    assert!(bridge.borrow_mut().take_requests().is_empty(), "dark before mutes");
+    assert!(profile.leds(0).iter().all(|(c, _)| *c != btn(1, 1)));
+    bridge.borrow_mut().push(json!({"type": "mutes", "on": [false, false, false, false]}));
+    profile.tick(now);
+    profile.handle(0, &InputEvent::Pressed(btn(1, 1)));
+    assert_eq!(bridge.borrow_mut().take_requests(), vec![json!({"type": "mute", "voice": 1, "on": true})]);
+    assert!(profile.leds(0).contains(&(btn(1, 1), VOICE_COLOURS[0])));
+    profile.handle(0, &InputEvent::Pressed(ControlId::Nav(Nav::Shift)));
+    profile.handle(0, &InputEvent::Pressed(btn(1, 2)));
+    assert_eq!(bridge.borrow_mut().take_requests(), vec![json!({"type": "trig", "voice": 2, "velocity": 1.0})]);
+    assert!(profile.leds(0).contains(&(btn(1, 2), VOICE_COLOURS[1])), "TRIG flashes");
 }
 
 #[test]
@@ -222,4 +299,97 @@ fn set_equal_to_the_current_value_is_not_sent_or_pending() {
     profile.tick(now);
     profile.handle(0, &fader(0.55));
     assert!(bridge.borrow_mut().take_sets().is_empty(), "external value adopted: fader released");
+}
+
+#[test]
+fn refused_or_unconfirmed_mute_reverts_to_the_reported_state() {
+    let now = Instant::now();
+    let mut m = known([false; 4]);
+    m.toggle_mute(1, now);
+    m.refused(1);
+    assert!(!m.muted(1), "busy reply reverts");
+    m.toggle_solo(0, now);
+    m.refused(2);
+    assert_eq!(m.solo(), None, "a refused solo request ends solo");
+    assert!(!m.muted(2) && m.muted(1) && m.muted(3));
+    let mut m = known([false; 4]);
+    m.toggle_mute(3, now);
+    m.expire(now + PRK4_PENDING_SET);
+    assert!(m.muted(3), "a slow echo is still awaited");
+    m.expire(now + PRK4_MUTE_PENDING);
+    assert!(!m.muted(3), "never confirmed: reverted");
+}
+
+#[test]
+fn preset_load_ends_solo_without_restoring() {
+    let (mut profile, bridge, now) = profile_with_params();
+    bridge.borrow_mut().push(json!({"type": "mutes", "on": [false, false, false, false]}));
+    profile.tick(now);
+    profile.handle(0, &InputEvent::Pressed(ControlId::Nav(Nav::Shift)));
+    profile.handle(0, &InputEvent::Pressed(btn(1, 3)));
+    bridge.borrow_mut().take_requests();
+    bridge.borrow_mut().push(json!({"type": "mutes", "on": [false, true, true, true]}));
+    bridge.borrow_mut().push(json!({"type": "preset"}));
+    profile.tick(now);
+    assert!(profile.leds(0).iter().all(|(c, _)| *c != btn(1, 3)), "SOLO LED off");
+}
+
+#[test]
+fn error_reply_to_mute_reverts_the_led() {
+    let (mut profile, bridge, now) = profile_with_params();
+    bridge.borrow_mut().push(json!({"type": "mutes", "on": [false, false, false, false]}));
+    profile.tick(now);
+    profile.handle(0, &InputEvent::Pressed(btn(1, 1)));
+    let sent = bridge.borrow_mut().take_requests();
+    bridge.borrow_mut().push(json!({"type": "error", "message": "busy", "request": sent[0]}));
+    profile.tick(now);
+    assert!(!profile.leds(0).contains(&(btn(1, 1), VOICE_COLOURS[0])), "MUTE LED back off");
+}
+
+#[test]
+fn reconnect_forgets_mutes_and_solo() {
+    let (mut profile, bridge, now) = profile_with_params();
+    bridge.borrow_mut().push(json!({"type": "mutes", "on": [false, false, false, false]}));
+    profile.tick(now);
+    profile.handle(0, &InputEvent::Pressed(ControlId::Nav(Nav::Shift)));
+    profile.handle(0, &InputEvent::Pressed(btn(1, 3)));
+    bridge.borrow_mut().push(json!({"type": "mutes", "on": [false, true, true, true]}));
+    profile.tick(now);
+    bridge.borrow_mut().take_requests();
+    // Another instance is picked: buttons go dark and do nothing until it reports mutes.
+    bridge.borrow_mut().reconnected();
+    profile.tick(now);
+    assert!(profile.leds(0).iter().all(|(c, _)| *c != btn(1, 3)));
+    profile.handle(0, &InputEvent::Pressed(btn(1, 3)));
+    assert!(bridge.borrow_mut().take_requests().is_empty(), "dark after reconnect");
+    // B reports its own mutes; SOLO on B starts fresh and un-solo restores B's flags, not A's.
+    bridge.borrow_mut().push(json!({"type": "mutes", "on": [true, false, false, false]}));
+    profile.tick(now);
+    profile.handle(0, &InputEvent::Pressed(btn(1, 3)));
+    bridge.borrow_mut().take_requests();
+    profile.handle(0, &InputEvent::Pressed(btn(1, 3)));
+    assert_eq!(
+        bridge.borrow_mut().take_requests(),
+        vec![json!({"type": "mute", "voice": 3, "on": false}), json!({"type": "mute", "voice": 4, "on": false})],
+        "voice 1 stays muted (B's flag); A's saved all-off would have unmuted it"
+    );
+}
+
+#[test]
+fn old_mutes_queued_before_reconnect_are_dropped() {
+    let (mut profile, bridge, now) = profile_with_params();
+    bridge.borrow_mut().push(json!({"type": "mutes", "on": [false, false, false, false]}));
+    bridge.borrow_mut().reconnected();
+    profile.tick(now);
+    profile.handle(0, &InputEvent::Pressed(btn(1, 1)));
+    assert!(bridge.borrow_mut().take_requests().is_empty(), "old connection's mutes ignored: still dark");
+}
+
+#[test]
+fn reset_state_is_unknown_and_unsoloed() {
+    let mut m = known([false; 4]);
+    m.toggle_solo(0, Instant::now());
+    m = MuteState::default();
+    assert!(!m.known());
+    assert_eq!(m.solo(), None);
 }

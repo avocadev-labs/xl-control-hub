@@ -71,6 +71,7 @@ fn poll_link<P: PortProvider>(link: &LinkService, hub: &mut Hub<P>, bridge: &Sha
                     hub.switch_profile(want);
                 }
             }
+            LinkUpdate::Connected => bridge.borrow_mut().reconnected(),
             LinkUpdate::Reply(Ok(frame)) | LinkUpdate::Event(frame) => bridge.borrow_mut().push(frame),
             LinkUpdate::Reply(Err(e)) => println!("link: {e}"),
         }
@@ -81,6 +82,9 @@ fn poll_link<P: PortProvider>(link: &LinkService, hub: &mut Hub<P>, bridge: &Sha
     }
     for id in bridge.take_gets() {
         link.request(serde_json::json!({"type": "get", "id": id}));
+    }
+    for request in bridge.take_requests() {
+        link.request(request);
     }
     if bridge.take_relist() {
         link.request(serde_json::json!({"type": "list"}));

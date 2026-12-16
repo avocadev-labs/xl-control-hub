@@ -1,16 +1,21 @@
 //! The hub: owns the controller connection, feeds input to the profile manager, and keeps the
-//! LEDs and OLED in step with the active profile, sending only what changed.
+//! LEDs and OLED in step with the active profile, sending only what changed. The Mode button opens
+//! the instrument picker over the profile; a hand-back (Ableton Live, Generic MIDI) releases the
+//! controller and keeps the hub off its ports until [`Hub::resume`].
 
 use std::time::Instant;
 
 use avocado_display::DisplayCommand;
-use avocado_hal::{ControlId, Decoded, MidiProfile};
+use avocado_hal::{ControlId, Decoded, InputEvent, MidiProfile};
+use avocado_lcxl3::protocol::{SURFACE_DAW_MIXER, feature};
 use avocado_lcxl3::{LaunchControlXl3, led_controls};
 
+use crate::choice::{Handback, Target};
 use crate::config::PRESENCE_POLL;
 use crate::leds::LedRenderer;
 use crate::manager::ProfileManager;
 use crate::oled::OledRenderer;
+use crate::picker::{Entry, Outcome, Picker};
 use crate::profile::Action;
 use crate::transport::{MidiPort, PortProvider};
 
@@ -25,6 +30,20 @@ pub struct Hub<P: PortProvider> {
     profiles: ProfileManager,
     next_presence_check: Option<Instant>,
     status: Vec<String>,
+    picker: Picker,
+    current: Option<Target>,
+    picked: Option<Target>,
+    handed_back: Option<Handback>,
+    /// The control whose press selected in the picker: its release is swallowed too, so the
+    /// profile never sees an unmatched `Released`.
+    swallow_release: Option<ControlId>,
+}
+
+/// True for the device's surface-mode report that the Mode button causes: channel 7 CC 30 with any
+/// mode other than DAW Mixer (`B6 1E vv`, PRG p9-10/p17; AvocadoDrums LCXL3_PROTOCOL.md §2). In DAW
+/// mode the Mode button sends no control CC of its own, only this report.
+fn is_mode_press(message: &[u8]) -> bool {
+    matches!(message, [0xB6, cc, value] if *cc == feature::MODE && *value != SURFACE_DAW_MIXER)
 }
 
 impl<P: PortProvider> Hub<P> {
@@ -40,6 +59,11 @@ impl<P: PortProvider> Hub<P> {
             profiles,
             next_presence_check: None,
             status: Vec::new(),
+            picker: Picker::default(),
+            current: None,
+            picked: None,
+            handed_back: None,
+            swallow_release: None,
         }
     }
 
@@ -67,6 +91,52 @@ impl<P: PortProvider> Hub<P> {
         ok
     }
 
+    /// The instruments the picker lists, refreshed as they come and go.
+    pub fn set_instruments(&mut self, entries: Vec<Entry>) {
+        self.picker.set_entries(entries);
+    }
+
+    /// The running instrument, where the picker opens its cursor.
+    pub fn set_current(&mut self, current: Option<Target>) {
+        self.current = current;
+    }
+
+    /// True while the picker is on the OLED.
+    pub fn picker_open(&self) -> bool {
+        self.picker.is_open()
+    }
+
+    /// The instrument the user selected in the picker since the last call.
+    pub fn take_pick(&mut self) -> Option<Target> {
+        self.picked.take()
+    }
+
+    /// Who the controller is handed back to, if it is.
+    pub fn handed_back(&self) -> Option<Handback> {
+        self.handed_back
+    }
+
+    /// Releases the controller (as on exit) and stays off its ports, so Ableton Live or another app
+    /// can own them (docs/DECISIONS.md #9). The hub keeps `hub.lock`, so AVOCADO DRUMS stays off too.
+    pub fn hand_back(&mut self, kind: Handback) {
+        if self.handed_back == Some(kind) {
+            return;
+        }
+        self.picker.cancel();
+        self.shutdown();
+        self.oled.disconnected();
+        self.handed_back = Some(kind);
+        self.status.push(format!("controller handed back: {}", kind.name()));
+    }
+
+    /// Ends a hand-back: the next presence check opens the controller again.
+    pub fn resume(&mut self) {
+        if self.handed_back.take().is_some() {
+            self.next_presence_check = None;
+            self.status.push("taking the controller back".into());
+        }
+    }
+
     /// One control-loop step: hot-plug check, input, then LED and OLED refresh.
     pub fn tick(&mut self, now: Instant) {
         self.check_presence(now);
@@ -74,6 +144,7 @@ impl<P: PortProvider> Hub<P> {
             return;
         }
         self.profiles.tick(now);
+        self.picker.tick(now);
         self.process_input(now);
         self.refresh_leds();
         self.refresh_oled(now);
@@ -93,6 +164,9 @@ impl<P: PortProvider> Hub<P> {
             return;
         }
         self.next_presence_check = Some(now + PRESENCE_POLL);
+        if self.handed_back.is_some() {
+            return;
+        }
         match (self.port.is_some(), self.provider.present()) {
             (false, true) => self.connect(),
             (true, false) => self.disconnect("port vanished"),
@@ -127,14 +201,37 @@ impl<P: PortProvider> Hub<P> {
             match self.device.decode(&message) {
                 Decoded::Input(event) => {
                     self.oled.on_input(&event, now);
-                    let actions = self.profiles.handle(&event);
-                    self.apply(actions);
+                    if self.picker.is_open() {
+                        if let Outcome::Selected(target) = self.picker.handle(&event, now) {
+                            self.status.push(format!("picked {target:?}"));
+                            self.picked = Some(target);
+                            if let InputEvent::Pressed(id) = event {
+                                self.swallow_release = Some(id);
+                            }
+                        }
+                    } else if matches!(event, InputEvent::Released(id) if self.swallow_release == Some(id)) {
+                        self.swallow_release = None;
+                    } else {
+                        let actions = self.profiles.handle(&event);
+                        self.apply(actions);
+                    }
                 }
                 Decoded::FrameAck => self.oled.on_frame_ack(),
                 Decoded::SurfaceReset(why) => self.reclaim(&why),
                 Decoded::Info(info) => self.status.push(info),
                 Decoded::Ignored | Decoded::Unknown => {}
             }
+            if is_mode_press(&message) {
+                self.toggle_picker(now);
+            }
+        }
+    }
+
+    fn toggle_picker(&mut self, now: Instant) {
+        if self.picker.is_open() {
+            self.picker.cancel();
+        } else {
+            self.picker.open(self.current.as_ref(), now);
         }
     }
 
@@ -155,14 +252,16 @@ impl<P: PortProvider> Hub<P> {
     }
 
     fn refresh_leds(&mut self) {
-        let changes = self.leds.diff(&self.led_controls, &self.profiles.leds());
+        let wanted = if self.picker.is_open() { self.picker.leds() } else { self.profiles.leds() };
+        let changes = self.leds.diff(&self.led_controls, &wanted);
         let messages = changes.into_iter().map(|(id, colour)| self.device.encode_led(id, colour)).collect();
         self.send_all(messages);
     }
 
     fn refresh_oled(&mut self, now: Instant) {
-        let profiles = &self.profiles;
-        let commands = self.oled.render(now, |bitmap| profiles.draw(bitmap));
+        let (profiles, picker) = (&self.profiles, &self.picker);
+        let commands =
+            self.oled.render(now, |bitmap| if picker.is_open() { picker.draw(bitmap) } else { profiles.draw(bitmap) });
         self.send_display(commands);
     }
 

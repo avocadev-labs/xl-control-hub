@@ -45,3 +45,28 @@
    Link hygiene from the same review: a protocol mismatch is reported once per version and retried
    quietly; input is buffered (64 KiB) across partial non-blocking writes; leaving the AVOCADO DRUMS
    profile sends `Released` for controls still held (`Profile::leave`).
+9. **Instrument picker and hand-back profiles (2026-12-16, H10a).** The Mode button opens a picker on
+   the OLED. In DAW mode the device sends no CC for Mode, only the surface-mode report ch7 CC 30
+   `B6 1E vv` (PRG p9-10, p17; AvocadoDrums LCXL3_PROTOCOL.md §2 and §display), so any report other
+   than `01` (DAW Mixer) counts as a press; the Hub then re-sends `init` (back to DAW Mixer) as before.
+   Encoder / Page / Track move, Play or a grid button selects, Mode again or 10 s idle cancels.
+   The pick overrides the automatic order while that instrument is available; while it is gone the
+   automatic order runs and the pick takes over again when it returns. It is remembered in
+   `choice.json` (support folder), validated on load (unknown or malformed = automatic).
+   **Ableton Live** and **Generic MIDI** are hand-backs: the Hub sends its exit release (LEDs off,
+   display `04 35 00`, DAW mode off `9F 0C 00`, PRG p8) and closes its DAW ports, and does not reopen
+   them while handed back. Live's `Launch_Control_XL_3` script talks to the **DAW** port (it matches
+   the identity reply member `00 01` = DAW interface and sends its hello `02 7F` there; [ABL] in
+   LCXL3_PROTOCOL.md §2 and identity notes), so the Hub cannot keep any part of that port; the MIDI
+   port carries only Custom-mode output and reports nothing in DAW mode (§1). Consequence: the Hub
+   cannot see Mode while handed back. Returning needs `xl-control-hub --pick auto` now and the menu
+   bar (H10b) later: `--pick` only rewrites `choice.json` atomically (no `hub.lock`, so it runs
+   beside the Hub) and exits; the running Hub re-reads the file every second and applies a changed,
+   valid choice (invalid edits are ignored). A remembered hand-back is applied before the first
+   tick, so a restart never opens the DAW ports Live owns. The release of the press that selected
+   in the picker is swallowed too, so no unmatched `Released` reaches the instrument. **Generic MIDI** = Standalone/Custom mode: DAW mode off returns the device to
+   Standalone, where the surface sends its Custom mode's messages on the `LCXL3 1 MIDI` port (PRG p5,
+   p7) that any app opens; the Hub never opens that port. The Hub does not select a Custom mode slot
+   (CC 30 `06`+ in Standalone is not verified), so the device stays on the last one used.
+   **Locks:** the Hub keeps `hub.lock` while handed back (it is still running), so AVOCADO DRUMS
+   keeps off the controller while the user chose Live or Generic MIDI; quitting the Hub frees it.

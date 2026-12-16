@@ -2,6 +2,7 @@
 //! profile at a time. Device protocol, LEDs and OLED frames come from the AvocadoDrums crates;
 //! this crate adds the transport, profiles, page engine and diff-only renderers.
 
+pub mod choice;
 pub mod config;
 pub mod drums;
 pub mod echo;
@@ -12,8 +13,10 @@ pub mod lock;
 pub mod manager;
 pub mod midi;
 pub mod oled;
+pub mod picker;
 pub mod prk4;
 pub mod profile;
+pub mod runner;
 pub mod transport;
 
 pub use hub::Hub;

@@ -183,3 +183,28 @@ with the value, switches lit when on.
 | Button row 2, cols 7-8 | — | Stop / Play: dark, the host controls transport (as SEQ PLAY) |
 
 MUTE all / Unmute stay dark until PRK-4 sent `mutes` and revert like any mute (`prk4/mutes.rs`).
+
+## Instrument picker (any profile)
+
+| Control | Action |
+|---|---|
+| Mode | Open the picker; press again to cancel (device reports `B6 1E vv`, vv ≠ 01; DECISIONS #9) |
+| Any encoder, Page ◂ ▸, Track ◂ ▸ | Move the cursor (lit white) |
+| Play (green) or any grid button | Select; the choice is remembered |
+| (10 s without input) | Cancel |
+
+List: each PRK-4 instance (`PRK-4 "track"`, or `PRK-4 pid N`), AVOCADO DRUMS (while its link is up),
+ABLETON LIVE, GENERIC MIDI. While the picker is open, no control reaches the instrument.
+
+## Ableton Live
+
+The Hub sends LEDs off, display release `04 35 00`, DAW mode off `9F 0C 00`, then closes the
+`LCXL3 DAW` ports. Live's own Launch Control XL 3 script takes them over. Back: run `xl-control-hub --pick auto` in a
+terminal while the Hub runs; it writes `choice.json` and the running Hub reopens the device within
+a second. A remembered hand-back is applied at start before the ports are opened.
+
+## Generic MIDI
+
+Same release as Ableton Live; the device is back in Standalone and sends its current Custom mode on
+the `LCXL3 MIDI` port for any app. Back: `xl-control-hub --pick auto`, as above. `--pick` also
+takes `drums`, `ableton`, `generic` or `prk4:<pid>-<instance>`.

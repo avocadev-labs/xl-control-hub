@@ -68,3 +68,12 @@ pub const DRUMS_RELEASE_POLL: Duration = Duration::from_millis(50);
 /// Most unsent bytes kept for the AVOCADO DRUMS link while its socket is full; beyond it the link is
 /// dropped and reconnected (AVOCADO DRUMS is not reading).
 pub const DRUMS_SEND_BUFFER: usize = 64 * 1024;
+
+/// The instrument picker closes by itself after this long without input.
+pub const PICKER_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Settings file in the support folder that remembers the picked instrument (`choice.rs`).
+pub const CHOICE_FILE: &str = "choice.json";
+
+/// How often the running Hub re-reads `choice.json` for a choice made by another process (`--pick`).
+pub const CHOICE_POLL: Duration = Duration::from_secs(1);

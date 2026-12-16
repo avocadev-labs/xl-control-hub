@@ -113,3 +113,8 @@
     control moved). Colours V1 red, V2 orange, V3 purple, V4 cyan, fully saturated because the XL 3
     takes 7-bit RGB per LED and dims by scaling; the window gets them from `VOICE_COLOURS` via the
     mapping JSON (`voices`), not a JS copy. Labels: `cut` = CUTOFF, `level` = VOLUME.
+
+13. **OLED home shows only what the Hub knows (2026-12-16, H12).** The approved mock-up's home screen
+    has BPM and KIT, but the link carries neither (and `preset` events carry no name), so the info
+    line is the link/mute state instead; BPM/KIT come with H18. The screen is a pure `Screen` value
+    (`prk4/screen.rs`) so tests check its text; touch info holds while touched, 1.5 s after release.

@@ -289,10 +289,16 @@ impl Prk4Profile {
                 }
             }
             Some("offsets") => {
-                if let Some(values) = perform::parse_frame(frame)
-                    && self.offsets.report(values)
-                {
-                    self.offsets_moved();
+                if let Some(values) = perform::parse_frame(frame) {
+                    let reported = self.offsets.report(values);
+                    // Late confirmations first: their `ours` must be restored before `base` is
+                    // derived, so our send stays out of the outside base.
+                    if let Some(cells) = reported.late {
+                        self.offsets_confirmed_late(&cells);
+                    }
+                    if reported.moved {
+                        self.offsets_moved();
+                    }
                 }
             }
             Some("status") => {
@@ -708,10 +714,21 @@ impl Prk4Profile {
     /// PRK-4 refused or never confirmed our values: what it holds beyond the outside base is our
     /// part again, and the manual part follows, so neutral and the next nudge start from there.
     fn offsets_reverted(&mut self) {
+        self.take_shown_as_ours(&[[true; routes::DESTS.len()]; ROWS]);
+    }
+
+    /// PRK-4 confirmed an expired send after all: those cells hold our value, so `ours` and the
+    /// manual part follow it and `base` stays as it was (issue #13).
+    fn offsets_confirmed_late(&mut self, cells: &offsets::Cells) {
+        self.take_shown_as_ours(cells);
+    }
+
+    /// For the given cells, what PRK-4 shows beyond the outside base becomes our part again.
+    fn take_shown_as_ours(&mut self, cells: &offsets::Cells) {
         let shown = self.offsets.shown();
         let contribution = self.auto_part();
         for v in 0..ROWS {
-            for p in 0..routes::DESTS.len() {
+            for p in (0..routes::DESTS.len()).filter(|&p| cells[v][p]) {
                 let ours = shown[v][p] - self.base[v][p];
                 if ours != self.ours[v][p] {
                     self.ours[v][p] = ours;
@@ -912,6 +929,7 @@ impl Prk4Profile {
             }
         }
         self.ours = [Offsets::default(); ROWS];
+        self.offsets.forget_late();
         if let (true, Some(now)) = (self.offsets.known(), self.now) {
             self.offsets.go(target, now);
         }
@@ -926,6 +944,7 @@ impl Prk4Profile {
         self.manual = [[0; routes::DESTS.len()]; ROWS];
         self.ours = [Offsets::default(); ROWS];
         self.base = [Offsets::default(); ROWS];
+        self.offsets.forget_late();
         self.status = None;
         self.pending_play = None;
         self.faders.iter_mut().for_each(Takeover::reset);

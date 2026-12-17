@@ -387,3 +387,31 @@ fn report_before_our_latest_send_keeps_neutral_exact() {
         assert_eq!(last, Some(&offset(v, "cut", 0.0)), "{sent:?}");
     }
 }
+
+/// Issue #13: PRK-4 confirms our send only after the pending timeout. The late report is our send,
+/// not an outside change: neutral must still put every cell back to 0.
+#[test]
+fn late_report_after_expiry_keeps_neutral_exact() {
+    let (mut profile, bridge, now) = known();
+    m1_half(&mut profile, &bridge);
+    profile.tick(now + std::time::Duration::from_millis(1100));
+    let mut values: Vec<Vec<f64>> = vec![vec![0.0; 8]; 4];
+    values.iter_mut().for_each(|row| row[4] = 0.25);
+    bridge.borrow_mut().push(json!({"type": "offsets", "values": values}));
+    profile.tick(now + std::time::Duration::from_millis(1200));
+    profile.leave();
+    assert_cells_restored(&bridge.borrow_mut().take_requests());
+}
+
+/// After an expired send, a report matching nothing we sent is still an outside change: kept.
+#[test]
+fn outside_change_after_expiry_stays_outside() {
+    let (mut profile, bridge, now) = known();
+    m1_half(&mut profile, &bridge);
+    profile.tick(now + std::time::Duration::from_millis(1100));
+    bridge.borrow_mut().push(panel_offsets(0.1));
+    profile.tick(now + std::time::Duration::from_millis(1200));
+    profile.leave();
+    let sent = bridge.borrow_mut().take_requests();
+    assert!(sent.is_empty(), "the panel value is not ours to touch: {sent:?}");
+}

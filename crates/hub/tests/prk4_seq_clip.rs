@@ -190,3 +190,29 @@ fn paste_without_copy_and_vcf_lock_refuses() {
     shifted(&mut p, Nav::Record);
     assert_eq!(message(&p), "V1 UNDO (VCF LOST)");
 }
+
+#[test]
+fn undo_while_the_pattern_is_unknown_keeps_the_snapshot() {
+    let (mut p, bridge) = profile(voice_one());
+    hold(&mut p, &[0, 1]);
+    nav(&mut p, Nav::PageUp);
+    release(&mut p, &[0, 1]);
+    bridge.borrow_mut().take_requests();
+    bridge.borrow_mut().reconnected();
+    p.tick(Instant::now());
+    shifted(&mut p, Nav::Record);
+    assert_eq!(message(&p), "NOTHING TO UNDO", "pattern not reported yet");
+    assert!(bridge.borrow_mut().take_requests().is_empty());
+    let mut cleared = voice_one();
+    cleared[0]["locks"] = Value::Null;
+    cleared[0]["swl"] = Value::Null;
+    cleared[1]["locks"] = Value::Null;
+    bridge.borrow_mut().push(pattern(1, cleared));
+    for v in 2..=4 {
+        bridge.borrow_mut().push(pattern(v, (0..16).map(|_| off()).collect()));
+    }
+    p.tick(Instant::now());
+    shifted(&mut p, Nav::Record);
+    assert_eq!(message(&p), "V1 UNDO");
+    assert!(!bridge.borrow_mut().take_requests().is_empty());
+}

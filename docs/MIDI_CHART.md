@@ -93,7 +93,10 @@ repeats the 3rd); PRK-4's params and automation are unchanged.
 encoders, faders and ALGO/MODE buttons write locks to the held steps (link `step` `lock`) instead
 of the base value; the OLED shows `<NAME> [LOCK]` and the locked value, and names follow the
 step's locked ALGO/MODE. SHIFT + turn (or SHIFT + ALGO/MODE) removes that one lock. Other voices
-edit normally. The hold survives SEQ ↔ SOUND ↔ ENGINE; releasing the step on another page ends it
+edit normally. The held voice's encoders whose param is locked on any held step light white (MOD
+hold feedback still wins). A fader writes no lock until it picks up the first held step's value (its
+lock, else the base value; OLED shows the usual ▲/▼ hint); a change of held steps, or the hold
+ending, makes the faders catch again. With several steps held, the fader picks up the first held step's value, then writes to all held steps. A locked control on a muted voice is dimmed white. The hold survives SEQ ↔ SOUND ↔ ENGINE; releasing the step on another page ends it
 without toggling the trig; any other page drops it.
 
 ## PRK-4 · MIXER

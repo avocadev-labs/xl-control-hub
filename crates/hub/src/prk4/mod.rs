@@ -152,6 +152,8 @@ pub struct Prk4Profile {
     /// Our own sets PRK-4 has not confirmed yet: value and when it was set.
     pending: HashMap<String, (f64, Instant)>,
     faders: [Takeover; VOICES * 2],
+    /// The held voice and steps the faders last caught against: a change makes them catch again.
+    fader_held: Option<(usize, Vec<usize>)>,
     page: usize,
     shift: bool,
     now: Option<Instant>,
@@ -222,6 +224,7 @@ impl Prk4Profile {
             params: HashMap::new(),
             pending: HashMap::new(),
             faders: [Takeover::default(); VOICES * 2],
+            fader_held: None,
             page: 0,
             shift: false,
             now: None,
@@ -462,6 +465,22 @@ impl Prk4Profile {
         self.edit_voice_steps(voice, &held, |s| if shift { s.without_lock(index) } else { s.with_lock(index, next) });
         self.show(control, id);
         true
+    }
+
+    /// The value a fader on `id` must catch while a step is held: the first held step's lock,
+    /// else the base value. `None` when `id` is not a lock target.
+    fn lock_catch_value(&self, id: &str) -> Option<f64> {
+        let (voice, index) = self.lock_target(id)?;
+        self.seq.held_lock(voice, index).or_else(|| self.value(id))
+    }
+
+    /// The held set changed (or the hold ended): every fader must catch again (issue #10).
+    fn sync_fader_hold(&mut self) {
+        let held = self.seq.held().map(|(v, h)| (v, h.to_vec()));
+        if held != self.fader_held {
+            self.faders.iter_mut().for_each(Takeover::reset);
+            self.fader_held = held;
+        }
     }
 
     fn show(&mut self, control: ControlId, param: &str) {
@@ -1027,8 +1046,20 @@ impl Prk4Profile {
         if self.param_name(&id).is_none() || self.on_all_input(event, &id) {
             return;
         }
+        self.sync_fader_hold();
         let locked = match *event {
             InputEvent::Relative { delta, .. } => self.edit_lock(event.id(), &id, |v| relative(v, delta)),
+            InputEvent::Absolute { id: ControlId::Fader(col), value, .. }
+                if let Some(at) = self.lock_catch_value(&id) =>
+            {
+                // A held-step fader writes no lock until it picked up the step's value.
+                let caught = self.faders.get_mut(usize::from(col)).is_some_and(|t| t.feed(f64::from(value), at));
+                if !caught {
+                    self.show(event.id(), &id);
+                    return;
+                }
+                self.edit_lock(event.id(), &id, |_| f64::from(value))
+            }
             InputEvent::Absolute { value, .. } => self.edit_lock(event.id(), &id, |_| f64::from(value)),
             _ => false,
         };
@@ -1317,9 +1348,15 @@ impl Prk4Profile {
         self.param_name(target.param())?;
         // The column's voice, except MASTER FX's voice sends (row 3, columns 1-4).
         let voice = voice_of_param(target.param()).or_else(|| voice_of(control))?;
-        let colour = VOICE_COLOURS[voice];
-        // A muted voice's column is dimmed.
+        // A held step's locked param is white on SOUND/ENGINE (issue #9); MOD hold is checked first
+        // and CONTROL ALL is off while a step is held.
+        let locked = self.lock_target(target.param()).is_some_and(|(v, i)| self.seq.held_has_lock(v, i));
+        let colour = if locked { Rgb::WHITE } else { VOICE_COLOURS[voice] };
+        // A muted voice's column is dimmed, locked white included.
         let colour = if self.mutes.muted(voice) { colour.scaled(MUTED_DIM) } else { colour };
+        if locked {
+            return Some(colour);
+        }
         match control {
             #[allow(clippy::cast_possible_truncation)]
             ControlId::Encoder { .. } => {
@@ -1353,7 +1390,10 @@ impl Prk4Profile {
         };
         let param = self.params.get(id).cloned().unwrap_or_default();
         let hint = match control {
-            ControlId::Fader(col) => self.faders.get(usize::from(col)).and_then(|t| t.hint(param.value)),
+            ControlId::Fader(col) => {
+                let at = self.lock_catch_value(id).unwrap_or(param.value);
+                self.faders.get(usize::from(col)).and_then(|t| t.hint(at))
+            }
             _ => None,
         };
         let name = self.param_name(id).unwrap_or_else(|| "-".to_owned());
@@ -1362,7 +1402,7 @@ impl Prk4Profile {
             let value = if index >= seq::SWITCH_LOCKS { format!("{}", lock + 1.0) } else { format!("{lock:.2}") };
             #[allow(clippy::cast_possible_truncation)]
             let gauge = (index < seq::SWITCH_LOCKS).then_some(Gauge::Bar(lock as f32));
-            return Screen::Control { title, param: format!("{name} [LOCK]"), value, hint: None, gauge };
+            return Screen::Control { title, param: format!("{name} [LOCK]"), value, hint, gauge };
         }
         let gauge = param.gauge(id);
         Screen::Control { title, param: name, value: param.shown(), hint, gauge }

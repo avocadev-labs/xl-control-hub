@@ -133,8 +133,11 @@
     the 3rd; PRK-4's params keep their 4 positions so automation and presets are unchanged. Held SEQ
     steps are the lock target on SOUND and ENGINE (only for the SEQ voice; other voices edit their base),
     kept across SEQ/SOUND/ENGINE and dropped on other pages so a stray hold never locks from MIXER.
-    Step locks share one index space (`seq::LOCK_PARAMS`: 8 knobs, 6 engine, ALGO, MODE). Faders write
-    locks directly (no takeover) while a step is held. Locked encoders are not lit white yet.
+    Step locks share one index space (`seq::LOCK_PARAMS`: 8 knobs, 6 engine, ALGO, MODE). While a step
+    is held, the held voice's encoders whose param any held step locks are white (after MOD-hold LEDs;
+    CONTROL ALL is off while a step is held), and faders use the normal soft takeover against the
+    first held step's lock (else the base value) before writing a lock; any change of the held set,
+    including the hold ending, resets every fader's pickup (issues #9, #10).
 
 16. **CONTROL ALL on Mute/Select, Hub only (2026-12-17, H14).** Mute/Select (`Nav::FunctionB`, unused
     before) held, or latched by a double-tap within 350 ms (tap again unlatches), makes a voice

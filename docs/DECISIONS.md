@@ -196,3 +196,14 @@
     macros; the scenes themselves are settings: saved with the bank in `prk4_macros.json` and the
     export as `scenes` (`[A, B]`, each null or 4 × 8 units), with bank `version` 2; files without
     them load with no scenes.
+
+19. **SEQ step gestures from what the Hub knows (2026-12-17, H16).** Copy, paste, lock clear and undo
+    are built in the Hub from the `pattern` echo and sent as ordinary link `step` requests: one
+    request for the trig fields, then one per lock (a request carries one lock). The echo carries every
+    field a request can write, so a copy is exact, except `swl.vcf`: the link cannot lock VCF. A step
+    with a VCF lock is therefore never copied (`VCF: NO COPY`); clearing or pasting over one resets it
+    with `on:false` first and rebuilds it, and an undo of that cannot bring the VCF lock back
+    (`UNDO (VCF LOST)`). Undo is one snapshot of the voice's 16 steps taken before each paste or clear.
+    Page ▲ reaches the profile only while SEQ steps are held (`Profile::claims_page_button`); a
+    gesture marks the hold used, so releasing the steps never toggles a trig. SHIFT + RECORD is undo
+    and no longer arms RECORD.

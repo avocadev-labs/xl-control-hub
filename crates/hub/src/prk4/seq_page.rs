@@ -35,15 +35,17 @@ pub struct SeqPage {
     /// Playhead step per voice, `None` stopped.
     playhead: [Option<usize>; VOICES],
     /// Selected voice (Track ◂ ▸).
-    voice: usize,
+    pub(super) voice: usize,
     /// Held step buttons, in press order.
-    held: Vec<usize>,
+    pub(super) held: Vec<usize>,
     /// An encoder was turned while steps were held: their release does not toggle.
-    used: bool,
+    pub(super) used: bool,
     /// RECORD armed: the buttons are pads (off on leaving the page and on reconnect).
     rec: bool,
     /// Until when each pad flashes white after a hit.
     pad_until: [Option<std::time::Instant>; seq::STEPS],
+    /// Step and track clipboards, and the one-level undo snapshot (H16, `seq_clip`).
+    pub(super) clip: super::seq_clip::Clipboard,
 }
 
 impl SeqPage {
@@ -80,7 +82,7 @@ impl SeqPage {
         self.rows.expire(now);
     }
 
-    fn row(&self) -> Row {
+    pub(super) fn row(&self) -> Row {
         self.rows.shown()[self.voice]
     }
 
@@ -128,6 +130,11 @@ impl SeqPage {
     }
 }
 
+/// The link `step` requests turning `old`'s steps into `want`'s on `voice` (0-based).
+pub(super) fn step_requests(old: &Row, want: &Row, voice: usize) -> Vec<Value> {
+    (0..seq::STEPS).flat_map(|s| want.steps[s].requests(old.steps[s], voice, s)).collect()
+}
+
 /// Step index of a step button.
 fn step_of(control: ControlId) -> Option<usize> {
     match control {
@@ -148,9 +155,15 @@ impl Prk4Profile {
     /// Handles a SEQ page event; `false` when it is not the SEQ page's (faders, SHIFT).
     pub(super) fn seq_handle(&mut self, event: &InputEvent) -> bool {
         match *event {
+            InputEvent::Pressed(ControlId::Nav(Nav::Record)) if self.shift => self.undo_steps(),
             InputEvent::Pressed(ControlId::Nav(Nav::Record)) => self.toggle_record(),
             InputEvent::Released(ControlId::Nav(Nav::Record)) => {}
             InputEvent::Pressed(control) if self.seq.rec && pad_of(control).is_some() => self.pad_hit(control),
+            InputEvent::Pressed(ControlId::Nav(Nav::TrackPrev)) if self.shift => self.copy_track(),
+            InputEvent::Pressed(ControlId::Nav(Nav::TrackNext)) if self.shift => self.paste_track(),
+            InputEvent::Pressed(ControlId::Nav(Nav::TrackPrev)) if !self.seq.held.is_empty() => self.copy_step(),
+            InputEvent::Pressed(ControlId::Nav(Nav::TrackNext)) if !self.seq.held.is_empty() => self.paste_steps(),
+            InputEvent::Pressed(ControlId::Nav(Nav::PageUp)) if !self.seq.held.is_empty() => self.clear_locks(),
             InputEvent::Pressed(ControlId::Nav(Nav::TrackPrev)) => self.select_voice(-1),
             InputEvent::Pressed(ControlId::Nav(Nav::TrackNext)) => self.select_voice(1),
             InputEvent::Pressed(control) if step_of(control).is_some() => {
@@ -277,6 +290,13 @@ impl Prk4Profile {
         self.edit_voice_steps(self.seq.voice, steps, edit)
     }
 
+    /// Shows `want` as the selected voice's row, queuing the `step` requests that get there.
+    pub(super) fn edit_steps_to(&mut self, want: Row) {
+        let old = self.seq.row();
+        let requests = step_requests(&old, &want, self.seq.voice);
+        self.edit_row(want, requests);
+    }
+
     /// [`Self::edit_steps`] on voice `voice` (0-based).
     pub(super) fn edit_voice_steps(
         &mut self,
@@ -289,11 +309,7 @@ impl Prk4Profile {
         for &s in steps {
             want.steps[s] = edit(old.steps[s]);
         }
-        let requests: Vec<Value> = steps
-            .iter()
-            .filter(|&&s| want.steps[s] != old.steps[s])
-            .map(|&s| want.steps[s].request(old.steps[s], voice, s))
-            .collect();
+        let requests = step_requests(&old, &want, voice);
         self.edit_voice_row(voice, want, requests);
         want
     }

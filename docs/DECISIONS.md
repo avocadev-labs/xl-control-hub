@@ -174,6 +174,16 @@
     schema stays 1; an import writes both files to tmp first and renames only if all writes worked, then
     the running profile reloads the bank); never in PRK-4 presets. M5's BBD
     part came with H18b (#21).
+    Report ordering (#11, PRK-4 origin/main `crates/prk4-plugin/src/link/server.rs`): one thread
+    loops `read_requests` then `echo_changes`; `handle` applies an `offset` to shared state before
+    returning `ok`, and `offsets` is sent after it on the same stream. So a report includes every
+    request whose `ok` came before it, but sends still unread in the socket are missing from it.
+    The Hub copes per cell: `OffsetState` (`prk4/offsets.rs`) keeps a sent cell pending and shows
+    our value, ignoring differing (stale) reports until one matches or `PRK4_MUTE_PENDING` passes,
+    so `offsets_moved` does not fold a pending send into `base` while PRK-4 replies within that
+    1 s timeout. On a link slower than that, an expired send can end up in `base` (follow-up
+    issue). Pinned by
+    `report_before_our_latest_send_keeps_neutral_exact` (tests/prk4_macros.rs).
 18. **SCENE MORPH is one more summed part (2026-12-17, H15b).** A scene is our part of the offsets
     (manual + macros + morph as sent, clamped per cell, `DESTS` only, so ALGO and MODE are never in it) at
     the time Play is pressed: fader 8 below half stores A, from half up B. Fader 8 adds
@@ -206,7 +216,10 @@
     field a request can write, so a copy is exact, except `swl.vcf`: the link cannot lock VCF. A step
     with a VCF lock is therefore never copied (`VCF: NO COPY`); clearing or pasting over one resets it
     with `on:false` first and rebuilds it, and an undo of that cannot bring the VCF lock back
-    (`UNDO (VCF LOST)`). Undo is one snapshot of the voice's 16 steps taken before each paste or clear.
+    (`UNDO (VCF LOST)`). The PRK-4 panel can set a VCF lock on a held step whose trig is off
+    (`ui/panel.html` `swLock` leaves `on` alone; the link's `apply_step` keeps locks on an off step),
+    so the `on:false` reset is sent for a fixed step whether or not its trig is on (#12). Undo is one
+    snapshot of the voice's 16 steps taken before each paste or clear.
     Page ▲ reaches the profile only while SEQ steps are held (`Profile::claims_page_button`); a
     gesture marks the hold used, so releasing the steps never toggles a trig. SHIFT + RECORD is undo
     and no longer arms RECORD.

@@ -364,3 +364,26 @@ fn quitting_neutralises_the_active_profile() {
     manager.leave_active();
     assert_cells_restored(&bridge.borrow_mut().take_requests());
 }
+
+/// #11: PRK-4 applies each `offset` before its `ok` and reports `offsets` after the requests it has
+/// read (DECISIONS #17), but sends still in the socket are not in that report. A report that shows
+/// an older send must not fold our part into the outside base: neutral still restores exactly.
+#[test]
+fn report_before_our_latest_send_keeps_neutral_exact() {
+    let (mut profile, bridge, now) = known();
+    profile.handle(PERFORM, &fader(0, 0.0));
+    profile.handle(PERFORM, &fader(0, 0.5));
+    profile.handle(PERFORM, &fader(0, 1.0));
+    // Cut values sent: 0.25 (fader at half) then 0.5 (fader at top). PRK-4 has read the 0.25 send
+    // but not yet the 0.5 one.
+    let mut values: Vec<Vec<f64>> = vec![vec![0.0; 8]; 4];
+    values.iter_mut().for_each(|row| row[4] = 0.25);
+    bridge.borrow_mut().push(json!({"type": "offsets", "values": values}));
+    profile.tick(now);
+    profile.handle(PERFORM, &fader(0, 0.0));
+    let sent = bridge.borrow_mut().take_requests();
+    for v in 1..=4 {
+        let last = sent.iter().rev().find(|r| r["voice"] == v && r["param"] == "cut");
+        assert_eq!(last, Some(&offset(v, "cut", 0.0)), "{sent:?}");
+    }
+}

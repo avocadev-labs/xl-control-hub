@@ -181,9 +181,15 @@
     The Hub copes per cell: `OffsetState` (`prk4/offsets.rs`) keeps a sent cell pending and shows
     our value, ignoring differing (stale) reports until one matches or `PRK4_MUTE_PENDING` passes,
     so `offsets_moved` does not fold a pending send into `base` while PRK-4 replies within that
-    1 s timeout. On a link slower than that, an expired send can end up in `base` (follow-up
-    issue). Pinned by
-    `report_before_our_latest_send_keeps_neutral_exact` (tests/prk4_macros.rs).
+    1 s timeout. On a slower link an expired send is remembered per cell (last `LATE_SENDS`, for
+    `PRK4_LATE_REPORT`, cleared on reconnect, preset and leave): a later report matching one is our
+    send confirmed late, so `ours` and manual follow it and `base` stays; a report matching nothing
+    is still an outside change (#13, voice and global rows alike) (a match drops that send and older ones, keeping newer sends).
+    Built-in ambiguity: an outside change within `PRK4_LATE_REPORT` that exactly equals a remembered
+    send is read as ours; the `LATE_SENDS` cap and the 5 s window limit how often that can happen. Pinned by
+    `report_before_our_latest_send_keeps_neutral_exact`,
+    `late_report_after_expiry_keeps_neutral_exact` and `outside_change_after_expiry_stays_outside`
+    (tests/prk4_macros.rs).
 18. **SCENE MORPH is one more summed part (2026-12-17, H15b).** A scene is our part of the offsets
     (manual + macros + morph as sent, clamped per cell, `DESTS` only, so ALGO and MODE are never in it) at
     the time Play is pressed: fader 8 below half stores A, from half up B. Fader 8 adds

@@ -48,6 +48,12 @@ pub const PRK4_PENDING_SET: Duration = Duration::from_millis(200);
 /// `PRK4_PENDING_SET`: a late but valid echo must not revert the LED and end solo.
 pub const PRK4_MUTE_PENDING: Duration = Duration::from_secs(1);
 
+/// How long after expiry an unconfirmed PERFORM offset send still counts as ours when PRK-4 finally
+/// reports it (issue #13), and how many such sends each cell remembers.
+pub const PRK4_LATE_REPORT: Duration = Duration::from_secs(5);
+/// See `PRK4_LATE_REPORT`.
+pub const LATE_SENDS: usize = 4;
+
 /// AVOCADO DRUMS link address (its `LinkServer` listens on localhost, `avocado_link::DEFAULT_PORT`).
 pub const DRUMS_ADDRESS: &str = "127.0.0.1:47620";
 

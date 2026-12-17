@@ -387,3 +387,53 @@ fn report_before_our_latest_send_keeps_neutral_exact() {
         assert_eq!(last, Some(&offset(v, "cut", 0.0)), "{sent:?}");
     }
 }
+
+/// Issue #13: PRK-4 confirms our send only after the pending timeout. The late report is our send,
+/// not an outside change: neutral must still put every cell back to 0.
+#[test]
+fn late_report_after_expiry_keeps_neutral_exact() {
+    let (mut profile, bridge, now) = known();
+    m1_half(&mut profile, &bridge);
+    profile.tick(now + std::time::Duration::from_millis(1100));
+    let mut values: Vec<Vec<f64>> = vec![vec![0.0; 8]; 4];
+    values.iter_mut().for_each(|row| row[4] = 0.25);
+    bridge.borrow_mut().push(json!({"type": "offsets", "values": values}));
+    profile.tick(now + std::time::Duration::from_millis(1200));
+    profile.leave();
+    assert_cells_restored(&bridge.borrow_mut().take_requests());
+}
+
+/// Two sends both expire; PRK-4 then confirms them in order. Matching the older one must keep the
+/// newer one remembered, so neither lands in base and neutral restores exactly.
+#[test]
+fn late_reports_of_two_expired_sends_are_both_ours() {
+    use std::time::Duration;
+    let (mut profile, bridge, now) = known();
+    m1_half(&mut profile, &bridge);
+    profile.tick(now + Duration::from_millis(1100));
+    profile.handle(PERFORM, &fader(0, 0.6));
+    let second = bridge.borrow_mut().take_requests()[0]["value"].as_f64().unwrap();
+    assert_ne!(second, 0.25, "a second, different send");
+    profile.tick(now + Duration::from_millis(2200));
+    for (value, at) in [(0.25, 2300), (second, 2400)] {
+        let mut values: Vec<Vec<f64>> = vec![vec![0.0; 8]; 4];
+        values.iter_mut().for_each(|row| row[4] = value);
+        bridge.borrow_mut().push(json!({"type": "offsets", "values": values}));
+        profile.tick(now + Duration::from_millis(at));
+    }
+    profile.leave();
+    assert_cells_restored(&bridge.borrow_mut().take_requests());
+}
+
+/// After an expired send, a report matching nothing we sent is still an outside change: kept.
+#[test]
+fn outside_change_after_expiry_stays_outside() {
+    let (mut profile, bridge, now) = known();
+    m1_half(&mut profile, &bridge);
+    profile.tick(now + std::time::Duration::from_millis(1100));
+    bridge.borrow_mut().push(panel_offsets(0.1));
+    profile.tick(now + std::time::Duration::from_millis(1200));
+    profile.leave();
+    let sent = bridge.borrow_mut().take_requests();
+    assert!(sent.is_empty(), "the panel value is not ours to touch: {sent:?}");
+}

@@ -3,13 +3,30 @@
 //! carry an older value of ours. Like the SOUND page's pending sets, each cell keeps the latest value
 //! we asked for: while it is pending, differing reports are stale echoes and ignored, the matching
 //! one confirms it. A refused or unconfirmed (`PRK4_MUTE_PENDING`) cell falls back to what PRK-4
-//! last reported. No I/O, so it is unit tested.
+//! last reported. An expired send is remembered for `PRK4_LATE_REPORT` (last `LATE_SENDS` per
+//! cell): a later report matching it is our send confirmed late, not an outside change (issue #13).
+//! No I/O, so it is unit tested.
 
 use std::time::Instant;
 
 use super::perform::{ROWS, Table};
 use super::routes::DESTS;
-use crate::config::PRK4_MUTE_PENDING;
+use crate::config::{LATE_SENDS, PRK4_LATE_REPORT, PRK4_MUTE_PENDING};
+
+/// One flag per (row, param).
+pub type Cells = [[bool; DESTS.len()]; ROWS];
+
+/// What a report changed.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Reported {
+    /// A cell that was not pending changed from outside (taken as is).
+    pub moved: bool,
+    /// Cells whose report matched one of our expired sends: our value, confirmed late.
+    pub late: Option<Cells>,
+}
+
+/// Values sent but expired unconfirmed in one cell, newest last, with when they expired.
+type LateSends = [Option<(i16, Instant)>; LATE_SENDS];
 
 /// See the module documentation.
 #[derive(Clone, Debug, Default)]
@@ -20,6 +37,8 @@ pub struct OffsetState {
     reported: Table,
     /// When each cell's latest unconfirmed request was sent.
     pending: [[Option<Instant>; DESTS.len()]; ROWS],
+    /// Per cell, recent sends that expired unconfirmed (bounded by `LATE_SENDS` and `PRK4_LATE_REPORT`).
+    late: [[LateSends; DESTS.len()]; ROWS],
     /// PRK-4 reported at least once (an older PRK-4 never does: PERFORM stays dark).
     known: bool,
 }
@@ -35,16 +54,17 @@ impl OffsetState {
         self.shown
     }
 
-    /// Takes PRK-4's report; `true` when a cell that was not pending changed (an outside change,
-    /// taken as is). Pending cells ignore differing (stale) values and are confirmed by a match.
-    pub fn report(&mut self, values: Table) -> bool {
+    /// Takes PRK-4's report. Pending cells ignore differing (stale) values and are confirmed by a
+    /// match; other changed cells are a late confirmation of an expired send when they match one,
+    /// else an outside change.
+    pub fn report(&mut self, values: Table) -> Reported {
         self.reported = values;
         if !self.known {
             self.known = true;
             self.shown = values;
-            return true;
+            return Reported { moved: true, late: None };
         }
-        let mut moved = false;
+        let mut out = Reported::default();
         for v in 0..ROWS {
             for p in 0..DESTS.len() {
                 let value = values[v][p];
@@ -54,11 +74,29 @@ impl OffsetState {
                     }
                 } else if value != self.shown[v][p] {
                     self.shown[v][p] = value;
-                    moved = true;
+                    if let Some(at) = self.late[v][p].iter().position(|s| s.is_some_and(|(sent, _)| sent == value)) {
+                        // Ours and older sends are settled; newer ones may still be confirmed.
+                        self.late[v][p][..=at].fill(None);
+                        out.late.get_or_insert([[false; DESTS.len()]; ROWS])[v][p] = true;
+                    } else {
+                        out.moved = true;
+                    }
                 }
             }
         }
-        moved
+        out
+    }
+
+    /// Forgets every expired send (reconnect, preset, leave): no later report is ours any more.
+    pub fn forget_late(&mut self) {
+        self.late = Default::default();
+    }
+
+    /// Remembers an expired send of `value` in cell (`v`, `p`), dropping the oldest when full.
+    fn remember_late(&mut self, v: usize, p: usize, value: i16, now: Instant) {
+        let sends = &mut self.late[v][p];
+        sends.rotate_left(1);
+        sends[LATE_SENDS - 1] = Some((value, now));
     }
 
     /// PRK-4 refused our request for voice `v`: its pending cells show the last report again;
@@ -83,8 +121,16 @@ impl OffsetState {
         let mut reverted = false;
         for v in 0..ROWS {
             for p in 0..DESTS.len() {
+                for send in &mut self.late[v][p] {
+                    if send.is_some_and(|(_, at)| now.duration_since(at) >= PRK4_LATE_REPORT) {
+                        *send = None;
+                    }
+                }
                 if self.pending[v][p].is_some_and(|at| now.duration_since(at) >= PRK4_MUTE_PENDING) {
                     self.pending[v][p] = None;
+                    if self.shown[v][p] != self.reported[v][p] {
+                        self.remember_late(v, p, self.shown[v][p], now);
+                    }
                     reverted |= self.shown[v][p] != self.reported[v][p];
                     self.shown[v][p] = self.reported[v][p];
                 }

@@ -13,18 +13,20 @@ pub const VOICE_COLOURS: [Rgb; VOICES] =
 
 /// Page index of SOUND.
 pub const SOUND: usize = 0;
+/// Page index of ENGINE (algorithm params, CRUSH, RING; E3).
+pub const ENGINE: usize = 1;
 /// Page index of MIXER.
-pub const MIXER: usize = 1;
+pub const MIXER: usize = 2;
 /// Page index of MOD.
-pub const MOD: usize = 2;
+pub const MOD: usize = 3;
 /// Page index of SEQ (steps of one voice, `seq_page`).
-pub const SEQ: usize = 3;
+pub const SEQ: usize = 4;
 /// Page index of PERFORM (temporary offsets, `perform`).
-pub const PERFORM: usize = 4;
+pub const PERFORM: usize = 5;
 /// Page index of MASTER FX (global BBD, send, compressor, volume, plus the four voice FX sends).
-pub const MASTER: usize = 5;
+pub const MASTER: usize = 6;
 /// Page names, by index.
-pub const PAGES: [&str; 6] = ["SOUND", "MIXER", "MOD", "SEQ", "PERFORM", "MASTER FX"];
+pub const PAGES: [&str; 7] = ["SOUND", "ENGINE", "MIXER", "MOD", "SEQ", "PERFORM", "MASTER FX"];
 
 /// Colour of the MASTER FX page (approved mock-up).
 pub const MASTER_COLOUR: Rgb = Rgb(0x5b, 0xc8, 0xff);
@@ -103,6 +105,8 @@ type VoiceEncoders = [[Option<&'static str>; 3]; 2];
 /// SOUND (brief v2): TUNE | DECAY, P1 | P2, CUTOFF | DRIVE.
 const SOUND_ENCODERS: VoiceEncoders =
     [[Some("tune"), Some("p1"), Some("cut")], [Some("decay"), Some("p2"), Some("drive")]];
+/// ENGINE (approved mock-up): P1 | P2, E | F, G | H.
+const ENGINE_ENCODERS: VoiceEncoders = [[Some("p1"), Some("e"), Some("g")], [Some("p2"), Some("f"), Some("h")]];
 /// MIXER. `None` = dark: the LFO depth slot, because PRK-4 has only a global `lfo_level`.
 const MIXER_ENCODERS: VoiceEncoders = [[Some("drive"), Some("cut"), Some("decay")], [Some("send"), None, Some("tune")]];
 /// MOD. Row 1 is DEST/DEPTH ([`route_control`]).
@@ -112,6 +116,7 @@ const MOD_ENCODERS: VoiceEncoders = [[None, Some("p1"), Some("cut")], [None, Som
 fn voice_encoders(page: usize) -> Option<&'static VoiceEncoders> {
     match page {
         SOUND => Some(&SOUND_ENCODERS),
+        ENGINE => Some(&ENGINE_ENCODERS),
         MIXER => Some(&MIXER_ENCODERS),
         MOD => Some(&MOD_ENCODERS),
         _ => None,
@@ -121,9 +126,13 @@ fn voice_encoders(page: usize) -> Option<&'static VoiceEncoders> {
 /// MOD faders 1-2 (global; faders 3-8 are dark).
 const MOD_FADERS: [&str; 2] = ["lfo_rate", "lfo_level"];
 
-/// SOUND (brief v2: volume always on the left fader) and MIXER: fader of column A, column B.
+/// SOUND (brief v2: volume always on the left fader), ENGINE and MIXER: fader of column A, column B.
 fn voice_faders(page: usize) -> [&'static str; 2] {
-    if page == SOUND { ["level", "send"] } else { ["send", "level"] }
+    match page {
+        SOUND => ["level", "send"],
+        ENGINE => ["crush", "ring"],
+        _ => ["send", "level"],
+    }
 }
 
 /// Normalized change per encoder detent (128 detents end to end).
@@ -209,9 +218,17 @@ pub fn voice_button(page: usize, id: ControlId, shift: bool) -> Option<(usize, V
     }
     let (voice, side) = voice_side(col)?;
     let button = match (page, row, side, shift) {
-        (SOUND, 1, 1, false) | (MIXER, 0, 0, false) | (MOD, 0, 1, false) | (PERFORM, 0, 1, _) => VoiceButton::Mute,
-        (SOUND, 1, 0, true) | (MIXER, 1, 0, _) | (PERFORM, 0, 0, false) => VoiceButton::Trig,
-        (SOUND, 1, 1, true) | (MIXER, 0, 1, false) | (MOD, 0, 1, true) | (PERFORM, 0, 0, true) => VoiceButton::Solo,
+        (SOUND, 1, 1, false)
+        | (ENGINE, 1, 1, false)
+        | (MIXER, 0, 0, false)
+        | (MOD, 0, 1, false)
+        | (PERFORM, 0, 1, _) => VoiceButton::Mute,
+        (SOUND, 1, 0, true) | (ENGINE, 1, 0, _) | (MIXER, 1, 0, _) | (PERFORM, 0, 0, false) => VoiceButton::Trig,
+        (SOUND, 1, 1, true)
+        | (ENGINE, 1, 1, true)
+        | (MIXER, 0, 1, false)
+        | (MOD, 0, 1, true)
+        | (PERFORM, 0, 0, true) => VoiceButton::Solo,
         (MIXER, 0, 0, true) => VoiceButton::MuteAll,
         (MIXER, 0, 1, true) => VoiceButton::SoloClear,
         _ => return None,
@@ -285,11 +302,12 @@ pub fn target(page: usize, id: ControlId, shift: bool) -> Option<Target> {
             Some(Target::Step(id.to_owned(), dir))
         }
         ControlId::Button { row: 0, .. } if page == MOD => None,
-        ControlId::Button { row: 0, col } if page == SOUND => {
+        ControlId::Button { row: 0, col } if page == SOUND || page == ENGINE => {
             let (voice, side) = voice_side(col)?;
             let base = if side == 0 { "algo" } else { "mode" };
             Some(Target::Step(param_id(base, voice), if shift { -1 } else { 1 }))
         }
+        ControlId::Button { row: 1, .. } if page == ENGINE => None,
         ControlId::Button { row: 1, col } => {
             let (voice, side) = voice_side(col)?;
             let filter_side = if page == SOUND { 0 } else { 1 };
@@ -314,6 +332,12 @@ pub fn label(param: &str) -> &'static str {
         "algo" => "ALGO",
         "mode" => "MODE",
         "filter" => "VCF",
+        "e" => "PARAM E",
+        "f" => "PARAM F",
+        "g" => "PARAM G",
+        "h" => "PARAM H",
+        "crush" => "CRUSH",
+        "ring" => "RING",
         "lfo_rate" => "LFO RATE",
         "lfo_level" => "MOD LEVEL",
         "lfo_on" => "LFO",
@@ -350,6 +374,27 @@ pub fn step(value: f64, steps: usize, dir: i32) -> f64 {
     let current = (value.clamp(0.0, 1.0) * (positions - 1) as f64).round() as i64;
     let next = (current + i64::from(dir)).rem_euclid(positions);
     next as f64 / (positions - 1) as f64
+}
+
+/// ALGO and MODE positions the Hub steps through: PRK-4's 4th position repeats the 3rd (E3).
+pub const ENGINE_POSITIONS: usize = 3;
+
+/// [`step`] for `param`, but ALGO/MODE wrap within their first [`ENGINE_POSITIONS`] positions.
+pub fn step_param(param: &str, value: f64, steps: usize, dir: i32) -> f64 {
+    let base = param.rsplit_once('_').map_or(param, |(base, _)| base);
+    if !matches!(base, "algo" | "mode") || steps < ENGINE_POSITIONS {
+        return step(value, steps, dir);
+    }
+    let positions = i32::try_from(ENGINE_POSITIONS).unwrap_or(3);
+    let current = i32::try_from(position(value, steps)).unwrap_or(0).min(positions - 1);
+    f64::from((current + dir).rem_euclid(positions)) / steps as f64
+}
+
+/// Position (0-based) of a stepped value with `steps` steps.
+pub fn position(value: f64, steps: usize) -> usize {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let p = (value.clamp(0.0, 1.0) * steps as f64).round() as usize;
+    p
 }
 
 /// Fader soft takeover: a fader only drives its parameter once it reached (or crossed) the

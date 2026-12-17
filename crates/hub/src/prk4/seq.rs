@@ -30,6 +30,18 @@ pub const DIR_LABELS: [&str; 4] = ["FWD", "BWD", "PP", "RND"];
 /// Highest shuffle level.
 pub const MAX_SHUFFLE: u8 = 15;
 
+/// Lockable params in [`Step::locks`] order: the eight knobs ([`DESTS`]), PRK-4's engine locks
+/// (`ENGINE_LOCKS` order), then the ALGO/MODE switch locks (positions 0..2 stored as numbers).
+pub const LOCK_PARAMS: [&str; 16] =
+    ["tune", "decay", "p1", "p2", "cut", "drive", "send", "level", "e", "f", "g", "h", "crush", "ring", "algo", "mode"];
+/// Index of the first ALGO/MODE switch lock in [`LOCK_PARAMS`].
+pub const SWITCH_LOCKS: usize = 14;
+
+/// Index in [`LOCK_PARAMS`] of `base` (a voice param id without `_n`).
+pub fn lock_index(base: &str) -> Option<usize> {
+    LOCK_PARAMS.iter().position(|p| *p == base)
+}
+
 /// One step.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Step {
@@ -38,13 +50,13 @@ pub struct Step {
     pub prob: f64,
     pub ratchet: u8,
     pub cond: Option<(u8, u8)>,
-    /// Locks in [`DESTS`] order.
-    pub locks: [Option<f64>; 8],
+    /// Locks in [`LOCK_PARAMS`] order.
+    pub locks: [Option<f64>; LOCK_PARAMS.len()],
 }
 
 impl Default for Step {
     fn default() -> Self {
-        Self { on: false, accent: false, prob: 1.0, ratchet: 1, cond: None, locks: [None; 8] }
+        Self { on: false, accent: false, prob: 1.0, ratchet: 1, cond: None, locks: [None; LOCK_PARAMS.len()] }
     }
 }
 
@@ -164,6 +176,16 @@ impl Step {
         Self { locks, ..self }
     }
 
+    /// Lock `param` set to `value` (stored as PRK-4 echoes it).
+    #[must_use]
+    pub fn with_lock(self, param: usize, value: f64) -> Self {
+        let mut locks = self.locks;
+        if let Some(slot) = locks.get_mut(param) {
+            *slot = Some(as_stored(value));
+        }
+        Self { locks, ..self }
+    }
+
     /// Lock `param` removed.
     #[must_use]
     pub fn without_lock(self, param: usize) -> Self {
@@ -204,8 +226,14 @@ impl Step {
         if self.cond != old.cond && keep {
             req["cond"] = self.cond.map_or(Value::Null, |(a, b)| json!([a, b]));
         }
-        if let Some(i) = (0..DESTS.len()).find(|&i| self.locks[i] != old.locks[i] && keep) {
-            req["lock"] = json!({"param": DESTS[i], "value": self.locks[i]});
+        if let Some(i) = (0..LOCK_PARAMS.len()).find(|&i| self.locks[i] != old.locks[i] && keep) {
+            // ALGO/MODE locks are positions: PRK-4 wants a whole number.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let value = match self.locks[i] {
+                Some(v) if i >= SWITCH_LOCKS => json!(v.round() as u8),
+                v => json!(v),
+            };
+            req["lock"] = json!({"param": LOCK_PARAMS[i], "value": value});
         }
         req
     }
@@ -299,12 +327,15 @@ pub fn parse(frame: &Value) -> Option<(usize, Row)> {
             Value::Null => None,
             c => Some((small(&c[0])?, small(&c[1])?)),
         };
-        let mut locks = [None; 8];
-        if let Some(map) = s["locks"].as_object() {
-            for (i, name) in DESTS.iter().enumerate() {
-                // PRK-4 echoes its f32 as the shortest decimal (0.8): round it like our targets.
-                locks[i] = map.get(*name).and_then(Value::as_f64).map(as_stored);
-            }
+        let mut locks = [None; LOCK_PARAMS.len()];
+        for (i, name) in LOCK_PARAMS.iter().enumerate() {
+            let value = match i {
+                _ if i < DESTS.len() => s["locks"].get(*name),
+                _ if i < SWITCH_LOCKS => s["eng"].get(i - DESTS.len()),
+                _ => s["swl"].get(*name),
+            };
+            // PRK-4 echoes its f32 as the shortest decimal (0.8): round it like our targets.
+            locks[i] = value.and_then(Value::as_f64).map(as_stored);
         }
         *slot = Step {
             on: s["on"].as_bool()?,

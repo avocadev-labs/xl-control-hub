@@ -125,3 +125,13 @@
     as 10%..80% and no new params or ranges were added. Replacing another destination needs a turn
     after the `REPLACE …?` warning, and keeps the depth. While held, every encoder input is consumed
     so nothing is edited by accident; SHIFT + Solo/Arm is reserved for ASSIGN (H15).
+
+15. **ENGINE page and locks from SOUND/ENGINE (2026-12-17, E3).** ENGINE is page 2 of 7 as in the
+    approved mock-up; page constants moved (MIXER 2 ... MASTER FX 6). Names come only from PRK-4's
+    `labels` event (no Hub copy of the Sidecar table); before it arrives the generic names show, so an
+    older PRK-4 still works. The Hub steps ALGO/MODE through positions 0..2 because PRK-4's 4th repeats
+    the 3rd; PRK-4's params keep their 4 positions so automation and presets are unchanged. Held SEQ
+    steps are the lock target on SOUND and ENGINE (only for the SEQ voice; other voices edit their base),
+    kept across SEQ/SOUND/ENGINE and dropped on other pages so a stray hold never locks from MIXER.
+    Step locks share one index space (`seq::LOCK_PARAMS`: 8 knobs, 6 engine, ALGO, MODE). Faders write
+    locks directly (no takeover) while a step is held. Locked encoders are not lit white yet.

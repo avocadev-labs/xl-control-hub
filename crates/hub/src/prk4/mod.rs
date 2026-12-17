@@ -1,8 +1,9 @@
-//! `Prk4Profile`: the PRK-4 SOUND, MIXER, MOD, SEQ, PERFORM and MASTER FX pages (docs/MIDI_CHART.md). All four voices at once, two columns
+//! `Prk4Profile`: the PRK-4 SOUND, ENGINE, MIXER, MOD, SEQ, PERFORM and MASTER FX pages (docs/MIDI_CHART.md). All four voices at once, two columns
 //! each. Values live in PRK-4 and come back over the link, so mouse, automation and preset changes
 //! update LEDs, OLED and fader takeover targets. The runner moves link traffic through a
 //! [`LinkBridge`]; the mapping math is in [`mapping`].
 
+pub mod labels;
 pub mod mapping;
 pub mod mod_hold;
 pub mod mutes;
@@ -26,10 +27,11 @@ use serde_json::{Value, json};
 
 use crate::config::{OLED_OVERLAY_HOLD, PAGE_BANNER_HOLD, PRK4_PENDING_SET, TOUCH_STALE, TRIG_FLASH};
 use crate::profile::{Action, Profile};
+use labels::Labels;
 use mapping::{
-    LFO_COLOUR, MASTER_COLOUR, MasterButton, PAGES, PERFORM, RouteControl, SEQ, Takeover, Target, VOICE_COLOURS,
-    VOICES, VoiceButton, is_global, is_switch, label, master_button, relative, route_control, step, target,
-    voice_button, voice_of, voice_of_param,
+    ENGINE, LFO_COLOUR, MASTER_COLOUR, MasterButton, PAGES, PERFORM, RouteControl, SEQ, SOUND, Takeover, Target,
+    VOICE_COLOURS, VOICES, VoiceButton, is_global, is_switch, label, master_button, position, relative, route_control,
+    step_param, target, voice_button, voice_of, voice_of_param,
 };
 use mutes::{Flags, MuteState};
 use offsets::OffsetState;
@@ -149,6 +151,8 @@ pub struct Prk4Profile {
     seq: SeqPage,
     /// Solo/Arm held (MOD gesture, H13): the voice/destination warned about, and what the OLED shows.
     mod_hold: Option<(Option<(usize, usize)>, Screen)>,
+    /// Per-ALGO/MODE control names (E3); generic names until PRK-4 sends them.
+    labels: Labels,
 }
 
 impl Prk4Profile {
@@ -173,6 +177,7 @@ impl Prk4Profile {
             banner_until: None,
             seq: SeqPage::default(),
             mod_hold: None,
+            labels: Labels::default(),
         }
     }
 
@@ -208,6 +213,7 @@ impl Prk4Profile {
                 }
             }
             Some("pattern") => self.seq.report_row(frame),
+            Some("labels") => self.labels.report(frame),
             Some("playhead") => self.seq.report_playhead(frame),
             Some("error") => {
                 let request = &frame["request"];
@@ -307,6 +313,57 @@ impl Prk4Profile {
             self.pending.insert(id.to_owned(), (value, now));
         }
         self.bridge.borrow_mut().queue_set(id, value);
+    }
+
+    /// OLED name of `id`: PRK-4's name for the voice's ALGO/MODE (a held step's locked ones),
+    /// the generic name before any arrived, `None` when PRK-4 has no name (the control is dark).
+    fn param_name(&self, id: &str) -> Option<String> {
+        let named = voice_of_param(id)
+            .zip(id.rsplit_once('_'))
+            .and_then(|(voice, (base, _))| self.labels.name(voice, base, self.switch_locks(voice)));
+        match named {
+            Some(name) => name.map(str::to_owned),
+            None => Some(label(id).to_owned()),
+        }
+    }
+
+    /// ALGO and MODE locked on voice `voice`'s held step, if any.
+    fn switch_locks(&self, voice: usize) -> [Option<usize>; 2] {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let pos = |i: usize| self.seq.held_lock(voice, seq::SWITCH_LOCKS + i).map(|p| p.round() as usize);
+        [pos(0), pos(1)]
+    }
+
+    /// Lock index of `id` when it belongs to the held steps' voice on SOUND/ENGINE (E3).
+    fn lock_target(&self, id: &str) -> Option<(usize, usize)> {
+        if !matches!(self.page, SOUND | ENGINE) {
+            return None;
+        }
+        let (voice, _) = self.seq.held()?;
+        let (base, _) = id.rsplit_once('_')?;
+        (voice_of_param(id) == Some(voice)).then_some(())?;
+        Some((voice, seq::lock_index(base)?))
+    }
+
+    /// A SOUND/ENGINE control on the held steps' voice: writes `value` (`None` = Shift clear)
+    /// as their lock and shows it. `value` gets the current lock or base value.
+    fn edit_lock(&mut self, control: ControlId, id: &str, value: impl Fn(f64) -> f64) -> bool {
+        let Some((voice, index)) = self.lock_target(id) else {
+            return false;
+        };
+        let held = self.seq.held().map(|(_, h)| h.to_vec()).unwrap_or_default();
+        // Switch locks are positions; the base value is normalized.
+        let unlocked = self.params.get(id).map(|p| match p.steps {
+            #[allow(clippy::cast_precision_loss)]
+            Some(steps) if index >= seq::SWITCH_LOCKS => position(p.value, steps) as f64,
+            _ => p.value,
+        });
+        let base = self.seq.held_lock(voice, index).or(unlocked).unwrap_or(0.0);
+        let shift = self.shift;
+        let next = value(base);
+        self.edit_voice_steps(voice, &held, |s| if shift { s.without_lock(index) } else { s.with_lock(index, next) });
+        self.show(control, id);
+        true
     }
 
     fn show(&mut self, control: ControlId, param: &str) {
@@ -621,7 +678,15 @@ impl Prk4Profile {
             }
             _ => return,
         };
-        let Some(current) = self.value(&id) else {
+        if self.param_name(&id).is_none() {
+            return;
+        }
+        let locked = match *event {
+            InputEvent::Relative { delta, .. } => self.edit_lock(event.id(), &id, |v| relative(v, delta)),
+            InputEvent::Absolute { value, .. } => self.edit_lock(event.id(), &id, |_| f64::from(value)),
+            _ => false,
+        };
+        let Some(current) = self.value(&id).filter(|_| !locked) else {
             return;
         };
         match *event {
@@ -688,7 +753,13 @@ impl Prk4Profile {
         let Some(Param { value, steps: Some(steps), .. }) = self.params.get(&id).cloned() else {
             return;
         };
-        self.set(&id, step(value, steps, dir));
+        // ALGO/MODE on the held steps' voice lock the position (Shift clears).
+        #[allow(clippy::cast_precision_loss)]
+        let lock = |p: f64| position(step_param(&id, p / steps as f64, steps, 1), steps) as f64;
+        if self.edit_lock(control, &id, lock) {
+            return;
+        }
+        self.set(&id, step_param(&id, value, steps, dir));
         self.show(control, &id);
     }
 
@@ -725,6 +796,7 @@ impl Prk4Profile {
                 _ => colour,
             });
         }
+        self.param_name(target.param())?;
         // The column's voice, except MASTER FX's voice sends (row 3, columns 1-4).
         let voice = voice_of_param(target.param()).or_else(|| voice_of(control))?;
         let colour = VOICE_COLOURS[voice];
@@ -766,7 +838,13 @@ impl Prk4Profile {
             ControlId::Fader(col) => self.faders.get(usize::from(col)).and_then(|t| t.hint(param.value)),
             _ => None,
         };
-        Screen::Control { title, param: label(id).to_owned(), value: param.shown(), hint }
+        let name = self.param_name(id).unwrap_or_else(|| "-".to_owned());
+        let lock = self.lock_target(id).and_then(|(v, i)| Some((i, self.seq.held_lock(v, i)?)));
+        if let Some((index, lock)) = lock {
+            let value = if index >= seq::SWITCH_LOCKS { format!("{}", lock + 1.0) } else { format!("{lock:.2}") };
+            return Screen::Control { title, param: format!("{name} [LOCK]"), value, hint: None };
+        }
+        Screen::Control { title, param: name, value: param.shown(), hint }
     }
 
     /// What the OLED shows on `page` now (H12): message, control, page pop-up, or home.
@@ -824,6 +902,7 @@ impl Profile for Prk4Profile {
         self.touched_at = None;
         // RECORD is a SEQ page mode: any page change (or profile switch) turns it off.
         self.seq.disarm();
+        self.seq.page_changed(page);
         self.mod_hold = None;
         self.banner_until = self.now.map(|now| now + PAGE_BANNER_HOLD);
     }
@@ -839,6 +918,7 @@ impl Profile for Prk4Profile {
             self.routes = Reported::default();
             self.offsets = OffsetState::default();
             self.seq = SeqPage::default();
+            self.labels = Labels::default();
             self.trig_until = [None; VOICES];
         }
         let frames = std::mem::take(&mut self.bridge.borrow_mut().incoming);
@@ -874,6 +954,7 @@ impl Profile for Prk4Profile {
             InputEvent::Pressed(ControlId::Nav(Nav::Shift)) => self.shift = true,
             InputEvent::Released(ControlId::Nav(Nav::Shift)) => self.shift = false,
             InputEvent::Pressed(control) => self.on_press(control),
+            InputEvent::Released(control) => self.seq.release_elsewhere(control),
             InputEvent::Touched { id, on: true } if page == PERFORM => {
                 if let (true, Some((voice, PerformControl::Offset(param)))) =
                     (self.offsets.known(), perform::control(id, false))
@@ -890,7 +971,6 @@ impl Profile for Prk4Profile {
             }
             InputEvent::Touched { id, on: false } => self.on_release(id),
             InputEvent::Relative { .. } | InputEvent::Absolute { .. } => self.on_value_input(event),
-            _ => {}
         }
         Vec::new()
     }

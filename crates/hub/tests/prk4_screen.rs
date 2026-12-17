@@ -24,7 +24,7 @@ fn linked_profile() -> (Prk4Profile, SharedBridge, std::time::Instant) {
 
 #[test]
 fn text_helpers() {
-    assert_eq!(screen::page_banner(1), "PAGE 2/6");
+    assert_eq!(screen::page_banner(1), "PAGE 2/7");
     assert_eq!(screen::page_title(0), "01 SOUND");
     assert_eq!(screen::voice_title(3), "V4 HAT");
     assert_eq!(screen::home_info(false, None), "NO LINK");
@@ -35,12 +35,12 @@ fn text_helpers() {
 #[test]
 fn banner_then_home_without_invented_values() {
     let (mut profile, _bridge, now) = linked_profile();
-    assert_eq!(profile.screen(0), Screen::Banner("PAGE 1/6".into()));
+    assert_eq!(profile.screen(0), Screen::Banner("PAGE 1/7".into()));
     let later = now + PAGE_BANNER_HOLD;
     profile.tick(later);
     assert_eq!(profile.screen(0).lines(), vec!["PRK-4", "01 SOUND", ""]);
     profile.enter(1);
-    assert_eq!(profile.screen(1), Screen::Banner("PAGE 2/6".into()));
+    assert_eq!(profile.screen(1), Screen::Banner("PAGE 2/7".into()));
 }
 
 #[test]

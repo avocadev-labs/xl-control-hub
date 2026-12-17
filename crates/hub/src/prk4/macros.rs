@@ -41,6 +41,26 @@ pub const BANK_VERSION: u64 = 2;
 /// One scene: per-voice offsets relative to the sound, in 1/[`UNITS`] (DECISIONS #18).
 pub type Scene = [Offsets; VOICES];
 
+/// Where a scene was captured between the ends of fader 8 (temporary, never saved): the morph
+/// holds that scene from `pos` to its own end, so the capture does not move the sound and the
+/// ends still give A and B. Dropped when fader 8 reaches either end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Knot {
+    pub pos: i16,
+    /// 0 = A (captured below half), 1 = B.
+    pub slot: usize,
+}
+
+/// Morph fraction at `pos` as numerator/denominator (0 at the bottom, 1 at the top).
+fn morph_fraction(pos: i16, knot: Option<Knot>) -> (i32, i32) {
+    let (pos, units) = (i32::from(pos), i32::from(UNITS));
+    match knot {
+        Some(Knot { pos: k, slot: 1 }) if k > 0 => (pos.min(i32::from(k)), i32::from(k)),
+        Some(Knot { pos: k, slot: 0 }) if k < UNITS => ((pos - i32::from(k)).max(0), units - i32::from(k)),
+        _ => (pos, units),
+    }
+}
+
 /// Every macro's destinations and the two stored scenes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bank {
@@ -131,15 +151,15 @@ impl Bank {
         out
     }
 
-    /// Per-cell part of SCENE MORPH at `pos` (0..=UNITS, 0 = neutral): `pos × (B − A)`, zero
-    /// unless both scenes are stored, so the bottom of fader 8 is scene A's sound as captured.
-    pub fn scene_part(&self, pos: i16) -> [[i32; DESTS.len()]; VOICES] {
+    /// Per-cell part of SCENE MORPH at `pos` (0..=UNITS, 0 = neutral): `f × (B − A)`, zero
+    /// unless both scenes are stored. `f` runs 0..1 along fader 8: a straight line, or bent
+    /// through `knot` after a capture between the ends (DECISIONS #18).
+    pub fn scene_part(&self, pos: i16, knot: Option<Knot>) -> [[i32; DESTS.len()]; VOICES] {
         let [Some(a), Some(b)] = &self.scenes else {
             return [[0; DESTS.len()]; VOICES];
         };
-        std::array::from_fn(|v| {
-            std::array::from_fn(|p| i32::from(pos) * (i32::from(b[v][p]) - i32::from(a[v][p])) / i32::from(UNITS))
-        })
+        let (num, den) = morph_fraction(pos, knot);
+        std::array::from_fn(|v| std::array::from_fn(|p| num * (i32::from(b[v][p]) - i32::from(a[v][p])) / den))
     }
 
     /// The settings JSON (params by name; scenes as unit rows in [`DESTS`] order).
@@ -207,7 +227,7 @@ pub fn scene_screen(scenes: &[Option<Scene>; SCENES], pos: i16) -> Screen {
     }
 }
 
-/// Manual offsets plus macro sums, clamped to -UNITS..=UNITS.
+/// Outside offsets plus our per-cell sums, clamped to -UNITS..=UNITS.
 pub fn totals(manual: &[Offsets; VOICES], contribution: &[[i32; DESTS.len()]; VOICES]) -> [Offsets; VOICES] {
     std::array::from_fn(|v| std::array::from_fn(|p| clamp(i32::from(manual[v][p]) + contribution[v][p])))
 }

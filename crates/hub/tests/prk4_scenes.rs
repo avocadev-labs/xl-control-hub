@@ -123,5 +123,52 @@ fn scenes_round_trip_and_old_files_load() {
     let mut bad = Bank::default().to_json();
     bad["scenes"] = json!([vec![vec![300; 8]; 4], Value::Null]);
     assert!(Bank::from_json(&bad).is_err());
-    assert_eq!(Bank::default().scene_part(256)[0][0], 0);
+    assert_eq!(Bank::default().scene_part(256, None)[0][0], 0);
+}
+
+#[test]
+fn capture_at_half_keeps_the_sound_and_the_ends_give_a_and_b() {
+    let (mut profile, bridge, _) = known();
+    profile.handle(PERFORM, &nudge(8));
+    play(&mut profile);
+    profile.handle(PERFORM, &fader(7, 0.0));
+    profile.handle(PERFORM, &fader(7, 0.5));
+    profile.handle(PERFORM, &nudge(8));
+    bridge.borrow_mut().take_requests();
+    play(&mut profile);
+    assert!(bridge.borrow_mut().take_requests().is_empty(), "capturing at 50% must not move the sound");
+    // B was captured at 50%: from there to the top the morph holds B.
+    profile.handle(PERFORM, &fader(7, 1.0));
+    assert!(bridge.borrow_mut().take_requests().is_empty());
+    profile.handle(PERFORM, &fader(7, 0.0));
+    assert_eq!(bridge.borrow_mut().take_requests(), vec![cut(16.0)]);
+    // Having reached an end, the morph is a straight line from A to B again.
+    profile.handle(PERFORM, &fader(7, 0.25));
+    assert_eq!(bridge.borrow_mut().take_requests(), vec![cut(20.0)]);
+    profile.handle(PERFORM, &fader(7, 1.0));
+    assert_eq!(bridge.borrow_mut().take_requests(), vec![cut(32.0)]);
+}
+
+#[test]
+fn capture_while_saturated_keeps_the_sound_and_the_bottom_gives_a() {
+    let (mut profile, bridge, _) = known();
+    // A = V1 cutoff -256.
+    profile.handle(PERFORM, &nudge(-128));
+    play(&mut profile);
+    profile.handle(PERFORM, &fader(7, 0.0));
+    // M1 GLOBAL FILTER full (+128 cutoff) and manual +256: the total saturates at +256.
+    profile.handle(PERFORM, &fader(0, 0.0));
+    profile.handle(PERFORM, &fader(0, 1.0));
+    profile.handle(PERFORM, &nudge(256));
+    profile.handle(PERFORM, &fader(7, 1.0));
+    let held = bridge.borrow_mut().take_requests();
+    assert!(held.contains(&cut(256.0)));
+    play(&mut profile);
+    assert!(bridge.borrow_mut().take_requests().is_empty(), "capturing must not move the sound");
+    // The bottom is scene A for every voice: V1 at -256, V2-V4 without M1's +128.
+    profile.handle(PERFORM, &fader(7, 0.0));
+    let at_a: Vec<Value> = (1..=4)
+        .map(|voice| json!({"type": "offset", "voice": voice, "param": "cut", "value": if voice == 1 { -1.0 } else { 0.0 }}))
+        .collect();
+    assert_eq!(bridge.borrow_mut().take_requests(), at_a);
 }

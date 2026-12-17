@@ -63,7 +63,7 @@ impl ProfileManager {
 
     /// Routes one event: Page ◂ ▸ to the page engine (unless the profile owns them), everything else to the active profile.
     pub fn handle(&mut self, event: &InputEvent) -> Vec<Action> {
-        if self.profiles[self.active].owns_page_buttons() {
+        if self.profiles[self.active].owns_page_buttons() || self.profiles[self.active].claims_page_button(event) {
             let page = self.page();
             return self.profiles[self.active].handle(page, event);
         }

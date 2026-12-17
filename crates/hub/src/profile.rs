@@ -26,6 +26,10 @@ pub trait Profile {
     fn owns_page_buttons(&self) -> bool {
         false
     }
+    /// True if this Page ◂ ▸ `event` goes to the profile instead of changing page (a gesture).
+    fn claims_page_button(&self, _event: &InputEvent) -> bool {
+        false
+    }
     /// Called once per control-loop step before LEDs and OLED are rendered.
     fn tick(&mut self, _now: Instant) {}
     /// Handles one control event on `page` (Page ◂ ▸ only if [`Self::owns_page_buttons`]).

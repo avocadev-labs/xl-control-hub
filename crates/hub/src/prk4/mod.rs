@@ -15,6 +15,7 @@ pub mod perform;
 pub mod routes;
 pub mod screen;
 pub mod seq;
+mod seq_clip;
 pub mod seq_page;
 pub mod view;
 
@@ -1364,6 +1365,13 @@ impl Profile for Prk4Profile {
 
     fn pages(&self) -> &[&'static str] {
         &PAGES
+    }
+
+    fn claims_page_button(&self, event: &InputEvent) -> bool {
+        // Page ▲ while SEQ steps are held clears their locks (H16).
+        matches!(event, InputEvent::Pressed(ControlId::Nav(Nav::PageUp)))
+            && self.page == SEQ
+            && self.seq.held().is_some()
     }
 
     fn enter(&mut self, page: usize) {

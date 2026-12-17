@@ -52,11 +52,22 @@ pub struct Step {
     pub cond: Option<(u8, u8)>,
     /// Locks in [`LOCK_PARAMS`] order.
     pub locks: [Option<f64>; LOCK_PARAMS.len()],
+    /// PRK-4 reports a lock the link `step` request cannot write (`swl.vcf`): only `on:false`
+    /// clears it, and copying this step could not be exact.
+    pub fixed: bool,
 }
 
 impl Default for Step {
     fn default() -> Self {
-        Self { on: false, accent: false, prob: 1.0, ratchet: 1, cond: None, locks: [None; LOCK_PARAMS.len()] }
+        Self {
+            on: false,
+            accent: false,
+            prob: 1.0,
+            ratchet: 1,
+            cond: None,
+            locks: [None; LOCK_PARAMS.len()],
+            fixed: false,
+        }
     }
 }
 
@@ -206,6 +217,43 @@ impl Step {
         }
     }
 
+    /// All locks removed, the trig and its options kept.
+    #[must_use]
+    pub fn without_locks(self) -> Self {
+        Self { locks: [None; LOCK_PARAMS.len()], fixed: false, ..self }
+    }
+
+    /// Whether the step has any lock.
+    pub fn has_locks(self) -> bool {
+        self.fixed || self.locks.iter().any(Option::is_some)
+    }
+
+    /// The link `step` requests turning `old` into `self`: one per lock (a request carries one),
+    /// after the trig fields. A step with an unwritable lock ([`Self::fixed`]) is reset with
+    /// `on:false` first, so the result is exact.
+    pub fn requests(self, old: Self, voice: usize, step: usize) -> Vec<Value> {
+        let mut out = Vec::new();
+        let mut cur = old;
+        if old.on && (!self.on || (old.fixed && !self.fixed)) {
+            out.push(json!({"type": "step", "voice": voice + 1, "step": step + 1, "on": false}));
+            cur = Self::default();
+        }
+        let fields = Self { locks: cur.locks, ..self };
+        if fields != cur {
+            out.push(fields.request(cur, voice, step));
+            cur = fields;
+        }
+        for i in 0..LOCK_PARAMS.len() {
+            if self.locks[i] != cur.locks[i] {
+                let mut next = cur;
+                next.locks[i] = self.locks[i];
+                out.push(next.request(cur, voice, step));
+                cur = next;
+            }
+        }
+        out
+    }
+
     /// The link `step` request turning `old` into `self` (only the fields that differ).
     pub fn request(self, old: Self, voice: usize, step: usize) -> Value {
         // Turning a trig off resets the step on PRK-4, so the other fields are sent unless it is off now.
@@ -344,6 +392,7 @@ pub fn parse(frame: &Value) -> Option<(usize, Row)> {
             ratchet: small(&s["rat"])?,
             cond,
             locks,
+            fixed: s["swl"].get("vcf").is_some_and(|v| !v.is_null()),
         };
     }
     let row =

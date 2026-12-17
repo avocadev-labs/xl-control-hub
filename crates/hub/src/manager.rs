@@ -108,7 +108,7 @@ impl ProfileManager {
     }
 
     /// Draws the active profile's current page.
-    pub fn draw(&self, bitmap: &mut Bitmap) {
-        self.profiles[self.active].draw(self.page(), bitmap);
+    pub fn draw(&self, bitmap: &mut Bitmap, graphics: bool) {
+        self.profiles[self.active].draw(self.page(), bitmap, graphics);
     }
 }

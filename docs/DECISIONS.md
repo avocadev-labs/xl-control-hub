@@ -207,3 +207,13 @@
     Page ▲ reaches the profile only while SEQ steps are held (`Profile::claims_page_button`); a
     gesture marks the hold used, so releasing the steps never toggles a trig. SHIFT + RECORD is undo
     and no longer arms RECORD.
+20. **OLED graphics with a text fallback (2026-12-17, H17).** Bars, icons, page squares, the voice
+    strip, the step grid and the logo are drawn by `prk4/gfx.rs` into the same 1-bit bitmap; the
+    renderer still sends a frame only when the pixels changed and the last one was acknowledged, on
+    the control loop (input is handled first; nothing waits on a frame). The LCXL3 has no "refused"
+    reply, so a lost acknowledgement is the signal: `OLED_TEXT_FALLBACK_LOST` (3) in a row switches
+    to the H12 text pictures until the next connect; `OLED_GRAPHICS = false` forces text only.
+    `Screen::draw(.., graphics)` keeps both pictures in one place.
+    The fallback starts after 3 ack timeouts in a row (about 0.9 s with no ack); any ack, including a
+    late one, resets the counter. A device stall of about 1 s (USB hiccup, mode switch) therefore
+    drops the display to text until the next connect.

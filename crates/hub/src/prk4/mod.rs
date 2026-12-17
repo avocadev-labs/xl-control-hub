@@ -4,6 +4,7 @@
 //! [`LinkBridge`]; the mapping math is in [`mapping`].
 
 pub mod control_all;
+pub mod gfx;
 pub mod labels;
 pub mod macros;
 pub mod mapping;
@@ -32,6 +33,7 @@ use serde_json::{Value, json};
 use crate::config::{OLED_OVERLAY_HOLD, PAGE_BANNER_HOLD, PRK4_PENDING_SET, TOUCH_STALE, TRIG_FLASH};
 use crate::profile::{Action, Profile};
 use control_all::{ControlAll, Press};
+use gfx::FilterKind;
 use labels::Labels;
 use macros::{Bank, MACROS, Touch};
 use mapping::{
@@ -44,7 +46,7 @@ use offsets::OffsetState;
 use pending::Reported;
 use perform::{FaderControl, Offsets, PerformControl, UNITS};
 use routes::Route;
-use screen::Screen;
+use screen::{Gauge, Screen, Strip};
 use seq_page::SeqPage;
 
 /// Link values this close to a pending set count as its echo (one encoder step is 1/128).
@@ -123,6 +125,13 @@ struct Param {
 }
 
 impl Param {
+    /// The graphic for this param: a filter icon for the VCF type, a bar for continuous values.
+    fn gauge(&self, id: &str) -> Option<Gauge> {
+        let filter = self.text.as_deref().filter(|_| id.starts_with("filter")).and_then(FilterKind::from_text);
+        #[allow(clippy::cast_possible_truncation)]
+        filter.map(Gauge::Filter).or_else(|| self.steps.is_none().then_some(Gauge::Bar(self.value as f32)))
+    }
+
     /// PRK-4's display text, or a stand-in while only the value is known (after `changed`).
     fn shown(&self) -> String {
         match (&self.text, self.steps) {
@@ -151,8 +160,8 @@ pub struct Prk4Profile {
     touched: Option<ControlId>,
     /// Last touch or move of `touched`; a lost touch-off must not pin the overlay forever.
     touched_at: Option<Instant>,
-    /// A text overlay ("V2 MUTE ON") and until when it shows.
-    message: Option<(String, Instant)>,
+    /// A short overlay ("V2 MUTE ON", an offset bar) and until when it shows.
+    message: Option<(Screen, Instant)>,
     mutes: MuteState,
     /// LFO route per voice (MOD page); unknown until PRK-4 sends `routes`.
     routes: Reported<Route>,
@@ -454,8 +463,13 @@ impl Prk4Profile {
     }
 
     fn say(&mut self, text: String) {
+        self.show_message(Screen::Message(text));
+    }
+
+    /// Shows `screen` like a message, for `OLED_OVERLAY_HOLD`.
+    fn show_message(&mut self, screen: Screen) {
         if let Some(now) = self.now {
-            self.message = Some((text, now + OLED_OVERLAY_HOLD));
+            self.message = Some((screen, now + OLED_OVERLAY_HOLD));
             self.overlay = None;
         }
     }
@@ -870,7 +884,13 @@ impl Prk4Profile {
 
     fn say_offset(&mut self, voice: usize, param: usize, units: i16) {
         let name = label(routes::DESTS[param]);
-        self.say(format!("V{} {name} {}", voice + 1, perform::text(units)));
+        self.show_message(Screen::Control {
+            title: screen::voice_title(voice),
+            param: format!("{name} OFS"),
+            value: perform::text(units),
+            hint: None,
+            gauge: Some(Gauge::Bipolar(macros::unit(units))),
+        });
     }
 
     /// PERFORM RESET (one voice) or SHIFT RESET (all voices); HOLD fx does nothing (no PRK-4 control).
@@ -1077,6 +1097,8 @@ impl Prk4Profile {
             param: name,
             value: control_all::percent(moved),
             hint: None,
+            #[allow(clippy::cast_possible_truncation)]
+            gauge: Some(Gauge::Bipolar(moved as f32)),
         };
         self.all_screen = Some((screen, Some(now + OLED_OVERLAY_HOLD)));
         true
@@ -1297,9 +1319,12 @@ impl Prk4Profile {
         let lock = self.lock_target(id).and_then(|(v, i)| Some((i, self.seq.held_lock(v, i)?)));
         if let Some((index, lock)) = lock {
             let value = if index >= seq::SWITCH_LOCKS { format!("{}", lock + 1.0) } else { format!("{lock:.2}") };
-            return Screen::Control { title, param: format!("{name} [LOCK]"), value, hint: None };
+            #[allow(clippy::cast_possible_truncation)]
+            let gauge = (index < seq::SWITCH_LOCKS).then_some(Gauge::Bar(lock as f32));
+            return Screen::Control { title, param: format!("{name} [LOCK]"), value, hint: None, gauge };
         }
-        Screen::Control { title, param: name, value: param.shown(), hint }
+        let gauge = param.gauge(id);
+        Screen::Control { title, param: name, value: param.shown(), hint, gauge }
     }
 
     /// What the OLED shows on `page` now (H12): message, control, page pop-up, or home.
@@ -1310,20 +1335,22 @@ impl Prk4Profile {
             screen.clone()
         } else if let Some((screen, _)) = &self.all_screen {
             screen.clone()
-        } else if let Some((text, _)) = &self.message {
-            Screen::Message(text.clone())
+        } else if let Some((screen, _)) = &self.message {
+            screen.clone()
         } else if let Some((control, id, _)) = &self.overlay {
             self.control_screen(*control, id)
         } else if self.banner_until.zip(self.now).is_some_and(|(until, now)| now < until) {
-            Screen::Banner(screen::page_banner(page))
+            Screen::Banner { text: screen::page_banner(page), page }
         } else {
-            let info = if page == SEQ {
-                self.seq_title()
+            let linked = !self.params.is_empty();
+            let muted = self.mutes.known().then(|| std::array::from_fn(|v| self.mutes.muted(v)));
+            let (info, grid) = if page == SEQ {
+                (self.seq_title(), self.seq_grid())
             } else {
-                let muted = self.mutes.known().then(|| std::array::from_fn(|v| self.mutes.muted(v)));
-                screen::home_info(!self.params.is_empty(), muted)
+                (screen::home_info(linked, muted), None)
             };
-            Screen::Home { title: screen::page_title(page), info }
+            let strip = muted.filter(|_| page != SEQ).map(|muted| Strip { muted, solo: self.mutes.solo() });
+            Screen::Home { title: screen::page_title(page), info, strip, grid, linked }
         }
     }
 }
@@ -1486,8 +1513,8 @@ impl Profile for Prk4Profile {
         leds
     }
 
-    fn draw(&self, page: usize, bitmap: &mut Bitmap) {
-        self.screen(page).draw(&mut Canvas::new(bitmap));
+    fn draw(&self, page: usize, bitmap: &mut Bitmap, graphics: bool) {
+        self.screen(page).draw(&mut Canvas::new(bitmap), graphics);
     }
 }
 

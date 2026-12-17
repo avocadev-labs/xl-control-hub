@@ -35,12 +35,12 @@ fn text_helpers() {
 #[test]
 fn banner_then_home_without_invented_values() {
     let (mut profile, _bridge, now) = linked_profile();
-    assert_eq!(profile.screen(0), Screen::Banner("PAGE 1/7".into()));
+    assert_eq!(profile.screen(0), Screen::Banner { text: "PAGE 1/7".into(), page: 0 });
     let later = now + PAGE_BANNER_HOLD;
     profile.tick(later);
     assert_eq!(profile.screen(0).lines(), vec!["PRK-4", "01 SOUND", ""]);
     profile.enter(1);
-    assert_eq!(profile.screen(1), Screen::Banner("PAGE 2/7".into()));
+    assert_eq!(profile.screen(1), Screen::Banner { text: "PAGE 2/7".into(), page: 1 });
 }
 
 #[test]

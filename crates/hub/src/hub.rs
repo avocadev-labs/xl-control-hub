@@ -111,6 +111,11 @@ impl<P: PortProvider> Hub<P> {
         self.picked.take()
     }
 
+    /// Whether the OLED draws graphics (false after the text-only fallback, H17).
+    pub fn oled_graphics(&self) -> bool {
+        self.oled.graphics()
+    }
+
     /// Who the controller is handed back to, if it is.
     pub fn handed_back(&self) -> Option<Handback> {
         self.handed_back
@@ -265,8 +270,13 @@ impl<P: PortProvider> Hub<P> {
 
     fn refresh_oled(&mut self, now: Instant) {
         let (profiles, picker) = (&self.profiles, &self.picker);
-        let commands =
-            self.oled.render(now, |bitmap| if picker.is_open() { picker.draw(bitmap) } else { profiles.draw(bitmap) });
+        let commands = self.oled.render(now, |bitmap, graphics| {
+            if picker.is_open() {
+                picker.draw(bitmap);
+            } else {
+                profiles.draw(bitmap, graphics);
+            }
+        });
         self.send_display(commands);
     }
 

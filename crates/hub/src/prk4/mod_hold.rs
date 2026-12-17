@@ -4,7 +4,7 @@
 
 use super::mapping::voice_of_param;
 use super::routes::{DESTS, Route};
-use super::screen::{Screen, voice_title};
+use super::screen::{Gauge, Screen, voice_title};
 
 /// What a touch or turn does to the voice's route.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,12 +50,20 @@ pub fn turn(route: Route, dest: usize, dir: i32, confirmed: bool) -> Step {
 
 /// `V2 TOM` / `LFO > DECAY` / `DEPTH 60%` (or `NO LFO` when the voice has none).
 pub fn route_screen(voice: usize, route: Route) -> Screen {
-    let value = if route.dest.is_some() {
-        format!("DEPTH {}%", (u32::from(route.depth) + 1) * 10)
+    let (value, gauge) = if route.dest.is_some() {
+        let tenths = u32::from(route.depth) + 1;
+        #[allow(clippy::cast_precision_loss)]
+        (format!("DEPTH {}%", tenths * 10), Some(Gauge::Bar(tenths as f32 / 10.0)))
     } else {
-        "NO LFO".to_owned()
+        ("NO LFO".to_owned(), None)
     };
-    Screen::Control { title: voice_title(voice), param: format!("LFO > {}", route.dest_label()), value, hint: None }
+    Screen::Control {
+        title: voice_title(voice),
+        param: format!("LFO > {}", route.dest_label()),
+        value,
+        hint: None,
+        gauge,
+    }
 }
 
 /// The warning before replacing the voice's destination with `dest`.
@@ -66,6 +74,7 @@ pub fn warn_screen(voice: usize, route: Route, dest: usize) -> Screen {
         param: format!("REPLACE {name}?"),
         value: "TURN=YES".to_owned(),
         hint: None,
+        gauge: None,
     }
 }
 
@@ -77,6 +86,7 @@ pub fn not_on_screen(voice: usize, route: Route, dest: usize) -> Screen {
         param: format!("LFO NOT ON {name}"),
         value: route.dest_label(),
         hint: None,
+        gauge: None,
     }
 }
 
@@ -87,5 +97,6 @@ pub fn hold_screen() -> Screen {
         param: "TOUCH A KNOB".to_owned(),
         value: "LIT=LFO".to_owned(),
         hint: None,
+        gauge: None,
     }
 }

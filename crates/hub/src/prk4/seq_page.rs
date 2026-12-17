@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use super::mapping::{ENGINE, SEQ, SOUND, VOICE_COLOURS, VOICES, param_id};
 use super::pending::Reported;
 use super::routes::DESTS;
+use super::screen::Grid;
 use super::seq::{self, Row, SETTINGS, STEP_OPTIONS};
 use super::{MUTED_DIM, Prk4Profile};
 use crate::config::TRIG_FLASH;
@@ -406,6 +407,16 @@ impl Prk4Profile {
     }
 
     /// OLED idle text on SEQ (`SEQ V2  LEN 16`).
+    /// The SEQ home grid of the selected voice, once PRK-4 reported its pattern.
+    pub(super) fn seq_grid(&self) -> Option<Grid> {
+        let seq = &self.seq;
+        seq.known().then(|| Grid {
+            trigs: seq.row().steps.map(|s| s.on),
+            playhead: seq.playing_step(seq.voice),
+            held: seq.held.clone(),
+        })
+    }
+
     pub(super) fn seq_title(&self) -> String {
         if !self.seq.known() {
             return "SEQ  NO PATTERN".to_owned();

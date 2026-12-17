@@ -1,57 +1,118 @@
 //! What the PRK-4 profile shows on the 128x64 OLED (H12): home screen, page pop-up, a touched
 //! control, a short message. Pure text decisions plus one renderer, so tests check the words.
+//! H17 adds graphics ([`Gauge`], [`Strip`], [`Grid`]); `draw(.., false)` is the text-only path.
 
 use avocado_display::canvas::{Canvas, Ink};
 
+use super::gfx::{self, FilterKind};
 use super::mapping::{PAGES, VOICES};
+use super::seq::STEPS;
 
 /// PRK-4 voice names, V1..V4.
 pub const VOICE_NAMES: [&str; VOICES] = ["KICK", "TOM", "SNARE", "HAT"];
 
 /// One OLED picture.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Screen {
     /// A centred message, e.g. `V2 MUTE ON`.
     Message(String),
     /// A touched or moved control: `V1 KICK`, the parameter name, its value, a takeover arrow.
-    Control { title: String, param: String, value: String, hint: Option<bool> },
-    /// The page pop-up, e.g. `PAGE 2/6`.
-    Banner(String),
-    /// `PRK-4`, `01 SOUND`, and an info line built only from what the Hub knows.
-    Home { title: String, info: String },
+    /// `gauge` is drawn under the value when graphics are on.
+    Control { title: String, param: String, value: String, hint: Option<bool>, gauge: Option<Gauge> },
+    /// The page pop-up, e.g. `PAGE 2/6`, with the page index for the indicator.
+    Banner { text: String, page: usize },
+    /// `PRK-4`, `01 SOUND`, and an info line built only from what the Hub knows; with graphics,
+    /// the voice strip (voice pages), the step grid (SEQ), or the logo before the link is up.
+    Home { title: String, info: String, strip: Option<Strip>, grid: Option<Grid>, linked: bool },
+}
+
+/// The graphic under a control's value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Gauge {
+    /// 0..=1 from the left.
+    Bar(f32),
+    /// -1..=1 from the centre (offsets, depths, CONTROL ALL deltas, scene A-B).
+    Bipolar(f32),
+    /// A filter type icon.
+    Filter(FilterKind),
+}
+
+/// Home screen voice strip: mutes and the solo voice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Strip {
+    /// Muted voices.
+    pub muted: [bool; VOICES],
+    /// The soloed voice, if any.
+    pub solo: Option<usize>,
+}
+
+/// SEQ home grid: the selected voice's trigs, its playhead and the held steps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Grid {
+    /// Trig on per step.
+    pub trigs: [bool; STEPS],
+    /// Playing step, `None` while stopped.
+    pub playhead: Option<usize>,
+    /// Held step buttons.
+    pub held: Vec<usize>,
 }
 
 impl Screen {
     /// The text lines, top to bottom.
     pub fn lines(&self) -> Vec<String> {
         match self {
-            Self::Message(text) | Self::Banner(text) => vec![text.clone()],
+            Self::Message(text) | Self::Banner { text, .. } => vec![text.clone()],
             Self::Control { title, param, value, .. } => vec![title.clone(), param.clone(), value.clone()],
-            Self::Home { title, info } => vec!["PRK-4".to_owned(), title.clone(), info.clone()],
+            Self::Home { title, info, .. } => vec!["PRK-4".to_owned(), title.clone(), info.clone()],
         }
     }
 
-    /// Draws the screen.
-    pub fn draw(&self, canvas: &mut Canvas<'_>) {
+    /// Draws the screen; `graphics` false draws only the text (the H12 picture).
+    pub fn draw(&self, canvas: &mut Canvas<'_>, graphics: bool) {
         match self {
             Self::Message(text) => {
                 // Scale 2 fits 10 characters across the 128 px OLED.
                 let scale = if text.chars().count() <= 10 { 2 } else { 1 };
                 canvas.text_centered(24, text, scale, Ink::On);
             }
-            Self::Control { title, param, value, hint } => {
+            Self::Control { title, param, value, hint, gauge } => {
                 canvas.text(0, 0, title, 1, Ink::On);
                 canvas.text(0, 10, param, 1, Ink::On);
-                canvas.text_centered(26, value, 2, Ink::On);
+                let gauge = gauge.filter(|_| graphics);
+                canvas.text_centered(if gauge.is_some() { 22 } else { 26 }, value, 2, Ink::On);
+                match gauge {
+                    Some(Gauge::Bar(v)) => gfx::value_bar(canvas, 44, v),
+                    Some(Gauge::Bipolar(v)) => gfx::bipolar_bar(canvas, 44, v),
+                    Some(Gauge::Filter(kind)) => gfx::filter_icon(canvas, 56, 42, kind),
+                    None => {}
+                }
                 if let Some(up) = hint {
-                    draw_arrow(canvas, 64, 54, *up);
+                    draw_arrow(canvas, 64, if gauge.is_some() { 58 } else { 54 }, *up);
                 }
             }
-            Self::Banner(text) => canvas.text_centered(24, text, 2, Ink::On),
-            Self::Home { title, info } => {
+            Self::Banner { text, page } => {
+                canvas.text_centered(if graphics { 18 } else { 24 }, text, 2, Ink::On);
+                if graphics {
+                    gfx::page_indicator(canvas, 42, PAGES.len(), *page);
+                }
+            }
+            Self::Home { title, info, strip, grid, linked } => {
+                if graphics && !linked {
+                    gfx::logo(canvas);
+                    canvas.text_centered(54, info, 1, Ink::On);
+                    return;
+                }
                 canvas.text(0, 0, "PRK-4", 1, Ink::On);
-                canvas.text_centered(22, title, 2, Ink::On);
-                canvas.text_centered(48, info, 1, Ink::On);
+                let grid = grid.as_ref().filter(|_| graphics);
+                canvas.text_centered(if grid.is_some() { 12 } else { 22 }, title, 2, Ink::On);
+                match (graphics, strip, grid) {
+                    (true, _, Some(g)) => {
+                        canvas.text_centered(30, info, 1, Ink::On);
+                        gfx::step_grid(canvas, 1, 46, g.trigs, g.playhead, &g.held);
+                    }
+                    (true, Some(s), None) => gfx::voice_strip(canvas, 34, 44, s.muted, s.solo),
+                    _ => canvas.text_centered(48, info, 1, Ink::On),
+                }
             }
         }
     }

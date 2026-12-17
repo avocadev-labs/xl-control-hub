@@ -89,7 +89,7 @@ fn snapshot_reaches_the_profile_unchanged() {
     poll_until(&link, |l| l.connected() && l.leds().len() == LED_COUNT);
     let profile = DrumsProfile::new(Rc::clone(&link));
     let mut bitmap = Bitmap::new(128, 64);
-    profile.draw(0, &mut bitmap);
+    profile.draw(0, &mut bitmap, true);
     assert!(bitmap == test_frame(), "frame must arrive bit for bit");
     let expected: Vec<(ControlId, Rgb)> = led_controls().into_iter().zip(test_leds()).collect();
     assert_eq!(profile.leds(0), expected);

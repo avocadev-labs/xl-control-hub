@@ -12,6 +12,13 @@ pub const LOOP_PERIOD: Duration = Duration::from_millis(5);
 /// Minimum gap between OLED frames: the device acknowledges about 15 frames per second.
 pub const OLED_FRAME_INTERVAL: Duration = Duration::from_millis(66);
 
+/// OLED bitmap graphics (bars, icons, grids; H17). `false` = the text-only pictures.
+pub const OLED_GRAPHICS: bool = true;
+
+/// Frames in a row whose acknowledgement never came before the OLED falls back to text only
+/// (the device refuses our bitmaps or does not ack-pace); a reconnect tries graphics again.
+pub const OLED_TEXT_FALLBACK_LOST: u32 = 3;
+
 /// How long the OLED shows a touched or moved parameter.
 pub const OLED_OVERLAY_HOLD: Duration = Duration::from_millis(1500);
 

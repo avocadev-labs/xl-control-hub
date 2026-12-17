@@ -120,6 +120,13 @@ impl SeqPage {
         self.rows.shown()[v].steps[held[0]].locks.get(index).copied().flatten()
     }
 
+    /// Whether any of voice `voice`'s held steps has lock `index` (E3, issue #9).
+    pub fn held_has_lock(&self, voice: usize, index: usize) -> bool {
+        self.held().filter(|(v, _)| *v == voice).is_some_and(|(v, held)| {
+            held.iter().any(|&s| self.rows.shown()[v].steps[s].locks.get(index).copied().flatten().is_some())
+        })
+    }
+
     /// Whether RECORD is armed.
     pub fn recording(&self) -> bool {
         self.rec

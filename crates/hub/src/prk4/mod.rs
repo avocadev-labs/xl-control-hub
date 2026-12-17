@@ -756,7 +756,7 @@ impl Prk4Profile {
         self.send_offsets(now);
     }
 
-    /// Macros and manual offsets back to neutral (preset change, reconnect, profile leave, quit):
+    /// Macros and manual offsets back to neutral (preset change, profile leave, quit):
     /// each cell we moved goes back to its outside value with a per-cell `offset` (never a global
     /// reset, which would also drop offsets set on PRK-4's panel); the PERFORM faders catch again.
     fn neutral_macros(&mut self) {
@@ -779,6 +779,16 @@ impl Prk4Profile {
         if let (true, Some(now)) = (self.offsets.known(), self.now) {
             self.offsets.go(target, now);
         }
+    }
+
+    /// Reconnect: the old instance's `base` means nothing to whichever PRK-4 connects next, so
+    /// drop all macro state and send nothing (a restore would write stale offsets into it).
+    fn forget_macros(&mut self) {
+        self.macro_pos = [0; MACROS];
+        self.manual = [Offsets::default(); VOICES];
+        self.ours = [Offsets::default(); VOICES];
+        self.base = [Offsets::default(); VOICES];
+        self.faders.iter_mut().for_each(Takeover::reset);
     }
 
     fn show_macro(&mut self, m: usize) {
@@ -1315,7 +1325,7 @@ impl Profile for Prk4Profile {
         if std::mem::take(&mut self.bridge.borrow_mut().reconnected) {
             self.mutes = MuteState::default();
             self.routes = Reported::default();
-            self.neutral_macros();
+            self.forget_macros();
             self.offsets = OffsetState::default();
             self.seq = SeqPage::default();
             self.labels = Labels::default();

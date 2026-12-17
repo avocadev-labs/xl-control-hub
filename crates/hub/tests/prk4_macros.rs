@@ -223,12 +223,12 @@ fn preset_change_returns_macros_to_neutral() {
 }
 
 #[test]
-fn reconnect_returns_macros_to_neutral() {
+fn reconnect_forgets_macros_and_sends_nothing() {
     let (mut profile, bridge, now) = known();
     m1_half(&mut profile, &bridge);
     bridge.borrow_mut().reconnected();
     profile.tick(now);
-    assert_cells_restored(&bridge.borrow_mut().take_requests());
+    assert!(bridge.borrow_mut().take_requests().is_empty(), "reconnect must not restore cells");
     // Offsets are unknown again until PRK-4 reports them; then M1 must catch at 0.
     let zeros: Vec<Vec<f64>> = vec![vec![0.0; 8]; 4];
     bridge.borrow_mut().push(json!({"type": "offsets", "values": zeros}));

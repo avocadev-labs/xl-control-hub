@@ -407,8 +407,8 @@ fn mixer_maps_mix_controls_and_leaves_missing_params_dark() {
     assert_eq!(target(MIXER, enc(0, 7), false), knob("send_4"));
     assert_eq!(target(MIXER, enc(1, 1), false), None, "no per-voice LFO depth in PRK-4");
     assert_eq!(target(MIXER, enc(2, 1), false), knob("tune_1"));
-    assert_eq!(target(MIXER, ControlId::Fader(2), false), knob("send_2"));
-    assert_eq!(target(MIXER, ControlId::Fader(3), false), knob("level_2"));
+    assert_eq!(target(MIXER, ControlId::Fader(2), false), knob("level_2"));
+    assert_eq!(target(MIXER, ControlId::Fader(3), false), knob("send_2"));
     assert_eq!(target(MIXER, btn(1, 5), false), Some(Target::Step("filter_3".into(), 1)));
     assert_eq!(target(MIXER, btn(1, 5), true), None, "no VCF off in PRK-4");
     assert_eq!(target(MIXER, btn(0, 0), false), None, "no ALGO on MIXER");
@@ -453,7 +453,7 @@ fn encoder_on_mixer_send_releases_the_send_fader() {
     bridge.borrow_mut().push(params);
     profile.tick(Instant::now());
     profile.enter(MIXER);
-    let fader = |value: f32| InputEvent::Absolute { id: ControlId::Fader(0), value, raw: 0 };
+    let fader = |value: f32| InputEvent::Absolute { id: ControlId::Fader(1), value, raw: 0 };
     profile.handle(MIXER, &fader(0.51));
     assert_eq!(bridge.borrow_mut().take_sets().len(), 1, "fader caught send_1");
     profile.handle(MIXER, &InputEvent::Relative { id: enc(0, 1), delta: 20 });

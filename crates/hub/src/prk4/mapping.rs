@@ -126,12 +126,11 @@ fn voice_encoders(page: usize) -> Option<&'static VoiceEncoders> {
 /// MOD faders 1-2 (global; faders 3-8 are dark).
 const MOD_FADERS: [&str; 2] = ["lfo_rate", "lfo_level"];
 
-/// SOUND (brief v2: volume always on the left fader), ENGINE and MIXER: fader of column A, column B.
+/// SOUND and MIXER (volume always on the left fader), ENGINE: fader of column A, column B.
 fn voice_faders(page: usize) -> [&'static str; 2] {
     match page {
-        SOUND => ["level", "send"],
         ENGINE => ["crush", "ring"],
-        _ => ["send", "level"],
+        _ => ["level", "send"],
     }
 }
 

@@ -198,6 +198,8 @@ pub struct Prk4Profile {
     ours: Table,
     /// PRK-4's last `status` (tempo, playing); `None` from an older PRK-4 or before the first.
     status: Option<status::Status>,
+    /// Play state we requested that no `status` has confirmed yet; a quick second press toggles from it.
+    pending_play: Option<bool>,
     assign: Option<Assign>,
 }
 
@@ -246,6 +248,7 @@ impl Prk4Profile {
             base: [Offsets::default(); ROWS],
             ours: [Offsets::default(); ROWS],
             status: None,
+            pending_play: None,
             assign: None,
         }
     }
@@ -289,7 +292,10 @@ impl Prk4Profile {
                     self.offsets_moved();
                 }
             }
-            Some("status") => self.status = status::parse(frame),
+            Some("status") => {
+                self.status = status::parse(frame);
+                self.pending_play = None;
+            }
             Some("pattern") => self.seq.report_row(frame),
             Some("labels") => self.labels.report(frame),
             Some("playhead") => self.seq.report_playhead(frame),
@@ -812,7 +818,9 @@ impl Prk4Profile {
         let request = if self.shift {
             status::tap_request()
         } else {
-            status::transport_request(!self.status.is_some_and(|s| s.playing))
+            let play = !self.pending_play.unwrap_or_else(|| self.status.is_some_and(|s| s.playing));
+            self.pending_play = Some(play);
+            status::transport_request(play)
         };
         self.bridge.borrow_mut().requests.push(request);
     }
@@ -900,6 +908,7 @@ impl Prk4Profile {
         self.ours = [Offsets::default(); ROWS];
         self.base = [Offsets::default(); ROWS];
         self.status = None;
+        self.pending_play = None;
         self.faders.iter_mut().for_each(Takeover::reset);
     }
 
@@ -971,7 +980,7 @@ impl Prk4Profile {
     }
 
     /// PERFORM LEDs: dark until PRK-4 reported offsets; encoders brighter the larger the offset,
-    /// RESET lit while that voice (SHIFT: any voice) has an offset, HOLD fx dark.
+    /// RESET lit while that voice (SHIFT: any row, global included) has an offset, HOLD fx dark.
     fn perform_led(&self, control: ControlId) -> Option<Option<Rgb>> {
         let (voice, control) = perform::control(control, self.shift)?;
         if !self.offsets.known() || control == PerformControl::HoldFx {
@@ -987,7 +996,7 @@ impl Prk4Profile {
                 colour.scaled(level)
             }
             PerformControl::Reset if active(voice) => colour,
-            PerformControl::ResetAll if (0..VOICES).any(active) => colour,
+            PerformControl::ResetAll if (0..ROWS).any(active) => colour,
             _ => colour.scaled(MUTED_DIM),
         }))
     }

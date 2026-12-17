@@ -9,7 +9,7 @@ use avocado_hal::{ControlId, InputEvent, Nav};
 use serde_json::{Value, json};
 use xl_control_hub::Profile;
 use xl_control_hub::prk4::macros::{Bank, Dest};
-use xl_control_hub::prk4::mapping::{PERFORM, SEQ, SOUND};
+use xl_control_hub::prk4::mapping::{PERFORM, SEQ, SOUND, VOICE_COLOURS};
 use xl_control_hub::prk4::perform::GLOBAL;
 use xl_control_hub::prk4::{LinkBridge, Prk4Profile, SharedBridge};
 
@@ -136,4 +136,62 @@ fn old_macro_files_load_and_global_destinations_round_trip() {
     assert_eq!(Bank::from_json(&text), Ok(bank));
     assert!(Bank::from_json(&json!({"macros": [[{"param": "cut", "depth": 1}], [], [], [], [], [], []]})).is_err());
     assert_eq!(GLOBAL, 4);
+}
+
+fn reset_all_button() -> ControlId {
+    ControlId::Button { row: 1, col: 1 }
+}
+
+#[test]
+fn two_quick_play_presses_send_play_then_stop() {
+    let (mut profile, bridge, _) = linked(SOUND, [0.0; 8]);
+    profile.handle(SOUND, &press(Nav::Play));
+    profile.handle(SOUND, &press(Nav::Play));
+    assert_eq!(
+        bridge.borrow_mut().take_requests(),
+        vec![json!({"type": "transport", "play": true}), json!({"type": "transport", "play": false})]
+    );
+}
+
+#[test]
+fn shift_reset_is_lit_by_a_global_offset_alone() {
+    let mut global = [0.0; 8];
+    global[1] = 0.25;
+    let (mut profile, _, _) = linked(PERFORM, global);
+    profile.handle(PERFORM, &press(Nav::Shift));
+    assert!(profile.leds(PERFORM).contains(&(reset_all_button(), VOICE_COLOURS[0])));
+}
+
+#[test]
+fn shift_reset_clears_the_global_row_with_one_voiceless_reset() {
+    let mut global = [0.0; 8];
+    global[1] = 0.25;
+    let (mut profile, bridge, now) = linked(PERFORM, global);
+    profile.handle(PERFORM, &press(Nav::Shift));
+    profile.handle(PERFORM, &InputEvent::Pressed(reset_all_button()));
+    assert_eq!(bridge.borrow_mut().take_requests(), vec![json!({"type": "offset_reset", "voice": null})]);
+    profile.tick(now);
+    assert!(profile.leds(PERFORM).contains(&(reset_all_button(), VOICE_COLOURS[0].scaled(0.2))), "cleared");
+}
+
+#[test]
+fn refused_voiceless_offset_rolls_back() {
+    let (mut profile, bridge, now) = linked(PERFORM, [0.0; 8]);
+    profile.handle(PERFORM, &fader(4, 0.0));
+    profile.handle(PERFORM, &fader(4, 1.0));
+    profile.handle(PERFORM, &press(Nav::Shift));
+    assert!(profile.leds(PERFORM).contains(&(reset_all_button(), VOICE_COLOURS[0])), "pending offset lit");
+    bridge.borrow_mut().take_requests();
+    // The macro also moves V1 and V3 send; refuse those first so only the global row is left.
+    for voice in [1, 3] {
+        let request = json!({"type": "offset", "voice": voice, "param": "send", "value": 0.7});
+        bridge.borrow_mut().push(json!({"type": "error", "message": "refused", "request": request}));
+    }
+    profile.tick(now);
+    assert!(profile.leds(PERFORM).contains(&(reset_all_button(), VOICE_COLOURS[0])), "global still pending");
+    bridge
+        .borrow_mut()
+        .push(json!({"type": "error", "message": "refused", "request": global_offset("master_send", 0.5)}));
+    profile.tick(now);
+    assert!(profile.leds(PERFORM).contains(&(reset_all_button(), VOICE_COLOURS[0].scaled(0.2))), "rolled back");
 }

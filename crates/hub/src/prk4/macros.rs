@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::mapping::{VOICES, label};
 use super::perform::{self, Offsets, UNITS};
 use super::routes::DESTS;
-use super::screen::{Screen, VOICE_NAMES};
+use super::screen::{Gauge, Screen, VOICE_NAMES};
 
 /// Macro faders (faders 1-7 of PERFORM).
 pub const MACROS: usize = 7;
@@ -224,6 +224,7 @@ pub fn scene_screen(scenes: &[Option<Scene>; SCENES], pos: i16) -> Screen {
         param: format!("A {}  B {}", mark(&scenes[0]), mark(&scenes[1])),
         value: format!("{}%", i32::from(pos) * 100 / i32::from(UNITS)),
         hint: None,
+        gauge: Some(Gauge::Bar(unit(pos))),
     }
 }
 
@@ -278,6 +279,7 @@ pub fn fader_screen(m: usize, position: i16, count: usize) -> Screen {
         param: format!("{count} DEST{hint}"),
         value: format!("{}%", i32::from(position) * 100 / i32::from(UNITS)),
         hint: None,
+        gauge: Some(Gauge::Bar(unit(position))),
     }
 }
 
@@ -287,16 +289,25 @@ pub fn assign_screen(m: Option<usize>) -> Screen {
         None => ("ASSIGN".to_owned(), "TOUCH MACRO FADER".to_owned()),
         Some(m) => (title(m), "TOUCH A KNOB".to_owned()),
     };
-    Screen::Control { title, param, value: "SHIFT=DEL".to_owned(), hint: None }
+    Screen::Control { title, param, value: "SHIFT=DEL".to_owned(), hint: None, gauge: None }
 }
 
 /// The OLED after an ASSIGN touch or turn on macro `m`.
 pub fn touch_screen(m: usize, voice: usize, param: usize, touch: Touch) -> Screen {
+    let gauge = match touch {
+        Touch::Selected(t) => Some(Gauge::Bipolar(unit(t.depth))),
+        _ => None,
+    };
     let value = match touch {
         Touch::Selected(t) => depth_text(t.depth),
         Touch::Removed => "REMOVED".to_owned(),
         Touch::Full => "4 DEST MAX".to_owned(),
         Touch::NotOn => "NOT ON".to_owned(),
     };
-    Screen::Control { title: title(m), param: dest_text(voice, param), value, hint: None }
+    Screen::Control { title: title(m), param: dest_text(voice, param), value, hint: None, gauge }
+}
+
+/// `units` as a fraction of [`UNITS`] for a gauge.
+pub fn unit(units: i16) -> f32 {
+    f32::from(units) / f32::from(UNITS)
 }

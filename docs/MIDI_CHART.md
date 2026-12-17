@@ -47,7 +47,13 @@ OLED (H12): home screen `PRK-4` / `01 SOUND` / info line (`NO LINK` until PRK-4 
 then `V1  V2  V3  V4` with muted voices as `--`; on SEQ the SEQ status). BPM and kit are not on the
 link yet, so they are not shown. Page entry pops up `PAGE n/7` for 1 s. Touching or moving a control
 shows `V1 KICK` (V2 TOM, V3 SNARE, V4 HAT; `GLOBAL` for global params), the parameter and PRK-4's
-`text`; it stays while touched and for 1.5 s after release or the last move, then home returns. Knob traffic is coalesced: at most one pending `set` per
+`text`; it stays while touched and for 1.5 s after release or the last move, then home returns.
+OLED graphics (H17): continuous values get a bar under the value, the VCF type an LP/BP/HP icon,
+PERFORM offsets, ASSIGN depths and CONTROL ALL deltas a bipolar bar (centre mark), macro faders,
+SCENE A>B and the MOD hold depth a bar; the page pop-up adds 7 page squares, home a 4-voice strip
+(filled = playing, outline = muted, underline = solo), SEQ home a 16-step grid (trigs, playhead
+underline, held steps boxed), and the `PRK-4` logo until the link is up. After 3 unacknowledged
+frames in a row the OLED falls back to the text-only pictures until the next connect. Knob traffic is coalesced: at most one pending `set` per
 param (latest value wins) on the link thread. A set equal to the current value is not sent.
 While you keep turning or moving a control you own it: automation on that same parameter is
 ignored until ~200 ms after you stop. A preset load clears this and its values are taken at once.

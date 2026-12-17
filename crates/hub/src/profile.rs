@@ -36,6 +36,6 @@ pub trait Profile {
     fn handle(&mut self, page: usize, event: &InputEvent) -> Vec<Action>;
     /// Wanted LED colours on `page`; controls not listed are off.
     fn leds(&self, page: usize) -> Vec<(ControlId, Rgb)>;
-    /// Draws the OLED image for `page` into a cleared bitmap.
-    fn draw(&self, page: usize, bitmap: &mut Bitmap);
+    /// Draws the OLED image for `page` into a cleared bitmap; `graphics` false = text only (H17).
+    fn draw(&self, page: usize, bitmap: &mut Bitmap, graphics: bool);
 }

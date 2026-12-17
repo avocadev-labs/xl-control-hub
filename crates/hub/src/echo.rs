@@ -44,7 +44,7 @@ impl Profile for EchoProfile {
         self.last.iter().map(|(id, _)| (*id, Rgb::GREEN)).collect()
     }
 
-    fn draw(&self, page: usize, bitmap: &mut Bitmap) {
+    fn draw(&self, page: usize, bitmap: &mut Bitmap, _graphics: bool) {
         let mut canvas = Canvas::new(bitmap);
         canvas.text(0, 0, PAGES[page], 1, Ink::On);
         if let Some((id, value)) = &self.last {

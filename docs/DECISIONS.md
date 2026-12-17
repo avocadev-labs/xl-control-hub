@@ -180,7 +180,9 @@
     request whose `ok` came before it, but sends still unread in the socket are missing from it.
     The Hub copes per cell: `OffsetState` (`prk4/offsets.rs`) keeps a sent cell pending and shows
     our value, ignoring differing (stale) reports until one matches or `PRK4_MUTE_PENDING` passes,
-    so `offsets_moved` never folds a pending send into `base`. Pinned by
+    so `offsets_moved` does not fold a pending send into `base` while PRK-4 replies within that
+    1 s timeout. On a link slower than that, an expired send can end up in `base` (follow-up
+    issue). Pinned by
     `report_before_our_latest_send_keeps_neutral_exact` (tests/prk4_macros.rs).
 18. **SCENE MORPH is one more summed part (2026-12-17, H15b).** A scene is our part of the offsets
     (manual + macros + morph as sent, clamped per cell, `DESTS` only, so ALGO and MODE are never in it) at
@@ -216,7 +218,8 @@
     with `on:false` first and rebuilds it, and an undo of that cannot bring the VCF lock back
     (`UNDO (VCF LOST)`). The PRK-4 panel can set a VCF lock on a held step whose trig is off
     (`ui/panel.html` `swLock` leaves `on` alone; the link's `apply_step` keeps locks on an off step),
-    so the `on:false` reset is sent for a fixed step whether or not its trig is on (#12). Undo is one snapshot of the voice's 16 steps taken before each paste or clear.
+    so the `on:false` reset is sent for a fixed step whether or not its trig is on (#12). Undo is one
+    snapshot of the voice's 16 steps taken before each paste or clear.
     Page ▲ reaches the profile only while SEQ steps are held (`Profile::claims_page_button`); a
     gesture marks the hold used, so releasing the steps never toggles a trig. SHIFT + RECORD is undo
     and no longer arms RECORD.

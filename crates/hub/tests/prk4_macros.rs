@@ -374,15 +374,14 @@ fn report_before_our_latest_send_keeps_neutral_exact() {
     profile.handle(PERFORM, &fader(0, 0.0));
     profile.handle(PERFORM, &fader(0, 0.5));
     profile.handle(PERFORM, &fader(0, 1.0));
-    eprintln!("A {:?}", bridge.borrow_mut().take_requests());
-    // PRK-4 has read the 0.25 sends but not yet the 0.5 ones.
+    // Cut values sent: 0.25 (fader at half) then 0.5 (fader at top). PRK-4 has read the 0.25 send
+    // but not yet the 0.5 one.
     let mut values: Vec<Vec<f64>> = vec![vec![0.0; 8]; 4];
     values.iter_mut().for_each(|row| row[4] = 0.25);
     bridge.borrow_mut().push(json!({"type": "offsets", "values": values}));
     profile.tick(now);
     profile.handle(PERFORM, &fader(0, 0.0));
     let sent = bridge.borrow_mut().take_requests();
-    eprintln!("B {sent:?}");
     for v in 1..=4 {
         let last = sent.iter().rev().find(|r| r["voice"] == v && r["param"] == "cut");
         assert_eq!(last, Some(&offset(v, "cut", 0.0)), "{sent:?}");

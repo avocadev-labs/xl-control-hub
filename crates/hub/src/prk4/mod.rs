@@ -3,6 +3,7 @@
 //! update LEDs, OLED and fader takeover targets. The runner moves link traffic through a
 //! [`LinkBridge`]; the mapping math is in [`mapping`].
 
+pub mod control_all;
 pub mod labels;
 pub mod mapping;
 pub mod mod_hold;
@@ -27,11 +28,12 @@ use serde_json::{Value, json};
 
 use crate::config::{OLED_OVERLAY_HOLD, PAGE_BANNER_HOLD, PRK4_PENDING_SET, TOUCH_STALE, TRIG_FLASH};
 use crate::profile::{Action, Profile};
+use control_all::{ControlAll, Press};
 use labels::Labels;
 use mapping::{
-    ENGINE, LFO_COLOUR, MASTER_COLOUR, MasterButton, PAGES, PERFORM, RouteControl, SEQ, SOUND, Takeover, Target,
-    VOICE_COLOURS, VOICES, VoiceButton, is_global, is_switch, label, master_button, position, relative, route_control,
-    step_param, target, voice_button, voice_of, voice_of_param,
+    ENCODER_STEP, ENGINE, LFO_COLOUR, MASTER_COLOUR, MIXER, MOD, MasterButton, PAGES, PERFORM, RouteControl, SEQ,
+    SOUND, Takeover, Target, VOICE_COLOURS, VOICES, VoiceButton, is_global, is_switch, label, master_button, position,
+    relative, route_control, step_param, target, voice_button, voice_of, voice_of_param,
 };
 use mutes::{Flags, MuteState};
 use offsets::OffsetState;
@@ -153,6 +155,9 @@ pub struct Prk4Profile {
     mod_hold: Option<(Option<(usize, usize)>, Screen)>,
     /// Per-ALGO/MODE control names (E3); generic names until PRK-4 sends them.
     labels: Labels,
+    /// CONTROL ALL on Mute/Select (H14), and its OLED picture (until when, `None` while held).
+    all: ControlAll,
+    all_screen: Option<(Screen, Option<Instant>)>,
 }
 
 impl Prk4Profile {
@@ -178,6 +183,8 @@ impl Prk4Profile {
             seq: SeqPage::default(),
             mod_hold: None,
             labels: Labels::default(),
+            all: ControlAll::default(),
+            all_screen: None,
         }
     }
 
@@ -678,7 +685,7 @@ impl Prk4Profile {
             }
             _ => return,
         };
-        if self.param_name(&id).is_none() {
+        if self.param_name(&id).is_none() || self.on_all_input(event, &id) {
             return;
         }
         let locked = match *event {
@@ -705,6 +712,101 @@ impl Prk4Profile {
             _ => {}
         }
         self.show(event.id(), &id);
+    }
+
+    /// Mute/Select down/up (H14): hold, double-tap latch, tap unlatch, SHIFT restores. Always consumed.
+    fn on_all_event(&mut self, event: &InputEvent) -> bool {
+        match *event {
+            InputEvent::Pressed(ControlId::Nav(Nav::FunctionB)) => {
+                let Some(now) = self.now else {
+                    return true;
+                };
+                if self.shift {
+                    self.restore_all();
+                } else if !matches!(self.page, SOUND | ENGINE | MIXER | MOD) {
+                    self.say("VOICE PAGES ONLY".to_owned());
+                } else {
+                    let (text, until) = match self.all.press(now) {
+                        Press::Hold => ("CONTROL ALL", None),
+                        Press::Latched => ("ALL LATCHED", Some(now + OLED_OVERLAY_HOLD)),
+                        Press::Unlatched => ("ALL UNLATCHED", Some(now + OLED_OVERLAY_HOLD)),
+                    };
+                    self.all_screen = Some((Screen::Message(text.to_owned()), until));
+                }
+                true
+            }
+            InputEvent::Released(ControlId::Nav(Nav::FunctionB)) => {
+                self.all.release();
+                if !self.all.active() && self.all_screen.as_ref().is_some_and(|(_, until)| until.is_none()) {
+                    self.all_screen = None;
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// CONTROL ALL turn or fader move on voice param `id`: the same change on all four voices.
+    /// `false` (normal editing) when off, off this page, a step is held, or the param is discrete.
+    fn on_all_input(&mut self, event: &InputEvent, id: &str) -> bool {
+        let applies =
+            self.all.active() && matches!(self.page, SOUND | ENGINE | MIXER | MOD) && self.seq.held().is_none();
+        let (Some((base, _)), Some(current), Some(now)) = (id.rsplit_once('_'), self.value(id), self.now) else {
+            return false;
+        };
+        if !applies || voice_of_param(id).is_none() || self.params.get(id).is_some_and(|p| p.steps.is_some()) {
+            return false;
+        }
+        let delta = match *event {
+            InputEvent::Relative { delta, .. } => f64::from(delta) * ENCODER_STEP,
+            InputEvent::Absolute { id: ControlId::Fader(col), value, .. } => {
+                let caught = self.faders.get_mut(usize::from(col)).is_some_and(|t| t.feed(f64::from(value), current));
+                if !caught {
+                    return true;
+                }
+                f64::from(value) - current
+            }
+            _ => return false,
+        };
+        let ids: [String; VOICES] = std::array::from_fn(|v| format!("{base}_{}", v + 1));
+        let current = std::array::from_fn(|v| self.param_name(&ids[v]).and(self.value(&ids[v])));
+        let (values, moved) = self.all.apply(base, current, delta);
+        for (k, value) in values.iter().enumerate() {
+            if let Some(value) = *value {
+                self.set(&ids[k], value);
+                self.fader_param_moved(&ids[k], value);
+            }
+        }
+        let name = self.param_name(id).unwrap_or_else(|| label(id).to_owned());
+        let screen = Screen::Control {
+            title: "ALL VOICES".to_owned(),
+            param: name,
+            value: control_all::percent(moved),
+            hint: None,
+        };
+        self.all_screen = Some((screen, Some(now + OLED_OVERLAY_HOLD)));
+        true
+    }
+
+    /// SHIFT + Mute/Select: every param moved in the last CONTROL ALL gesture back to its start.
+    fn restore_all(&mut self) {
+        let snapshot = self.all.snapshot();
+        if snapshot.is_empty() {
+            self.say("NOTHING TO RESTORE".to_owned());
+            return;
+        }
+        for (base, values) in snapshot {
+            for (k, value) in values.iter().enumerate() {
+                if let Some(value) = *value {
+                    let id = format!("{base}_{}", k + 1);
+                    self.set(&id, value);
+                    self.fader_param_moved(&id, value);
+                }
+            }
+        }
+        self.all.restored();
+        self.all_screen = None;
+        self.say("ALL RESTORED".to_owned());
     }
 
     /// Solo/Arm down/up and encoder input while it is held; `true` if the event was consumed.
@@ -851,6 +953,8 @@ impl Prk4Profile {
     pub fn screen(&self, page: usize) -> Screen {
         if let Some((_, screen)) = &self.mod_hold {
             screen.clone()
+        } else if let Some((screen, _)) = &self.all_screen {
+            screen.clone()
         } else if let Some((text, _)) = &self.message {
             Screen::Message(text.clone())
         } else if let Some((control, id, _)) = &self.overlay {
@@ -919,6 +1023,8 @@ impl Profile for Prk4Profile {
             self.offsets = OffsetState::default();
             self.seq = SeqPage::default();
             self.labels = Labels::default();
+            self.all.reset();
+            self.all_screen = None;
             self.trig_until = [None; VOICES];
         }
         let frames = std::mem::take(&mut self.bridge.borrow_mut().incoming);
@@ -937,6 +1043,9 @@ impl Profile for Prk4Profile {
         if self.overlay.as_ref().is_some_and(|(_, _, until)| until.is_some_and(|u| now >= u)) {
             self.overlay = None;
         }
+        if self.all_screen.as_ref().is_some_and(|(_, until)| until.is_some_and(|u| now >= u)) {
+            self.all_screen = None;
+        }
         if self.message.as_ref().is_some_and(|(_, until)| now >= *until) {
             self.message = None;
         }
@@ -945,6 +1054,9 @@ impl Profile for Prk4Profile {
     fn handle(&mut self, page: usize, event: &InputEvent) -> Vec<Action> {
         self.page = page;
         if self.on_mod_event(event) {
+            return Vec::new();
+        }
+        if self.on_all_event(event) {
             return Vec::new();
         }
         if page == SEQ && self.seq_handle(event) {

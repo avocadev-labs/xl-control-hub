@@ -64,7 +64,7 @@ order stay SOUND, MIXER, MOD, SEQ, PERFORM, MASTER FX.
       (null = dark), ALGO/MODE within 3 positions, held SEQ steps kept on SOUND/ENGINE and locked
       from there (SHIFT clears) (DECISIONS #15)
 
-- [ ] H14: CONTROL ALL on Mute/Select
+- [x] H14: CONTROL ALL on Mute/Select
 - [ ] H15: PERFORM macros M1-M7 with ASSIGN, plus M8 scene A/B morph
 - [ ] H16: SEQ step copy/paste/clear/undo gestures
 - [ ] H17: OLED bitmap graphics with text fallback

@@ -135,3 +135,13 @@
     kept across SEQ/SOUND/ENGINE and dropped on other pages so a stray hold never locks from MIXER.
     Step locks share one index space (`seq::LOCK_PARAMS`: 8 knobs, 6 engine, ALGO, MODE). Faders write
     locks directly (no takeover) while a step is held. Locked encoders are not lit white yet.
+
+16. **CONTROL ALL on Mute/Select, Hub only (2026-12-17, H14).** Mute/Select (`Nav::FunctionB`, unused
+    before) held, or latched by a double-tap within 350 ms (tap again unlatches), makes a voice
+    encoder or caught voice fader on SOUND, ENGINE, MIXER or MOD apply the same change to that param
+    on all four voices with plain `set`s; no new link request or param. No drift: per param the
+    Hub keeps each voice's start value and one summed change, and sends clamp(start + change), so
+    values pinned at 0 or 1 regain their spacing. SHIFT + Mute/Select sets the start values back.
+    Off on SEQ, PERFORM and MASTER FX (OLED `VOICE PAGES ONLY`), while a step is held (locks win),
+    under the MOD hold (Solo/Arm wins), and for discrete params (ALGO/MODE). Voices whose ENGINE
+    control is dark in PRK-4's `labels` are skipped. OLED: `ALL VOICES` / name / `+24%`.

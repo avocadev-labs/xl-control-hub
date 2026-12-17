@@ -156,6 +156,19 @@ Only encoders whose param is one of PRK-4's eight route destinations (tune, deca
 drive, send, level) take part; other encoders do nothing while held (no accidental edits). SHIFT +
 Solo/Arm is ASSIGN (H15) and does not start MOD. Nothing happens until PRK-4 sent `routes`.
 
+### CONTROL ALL (Mute/Select, SOUND / ENGINE / MIXER / MOD, H14)
+
+| Gesture | Behaviour |
+|---|---|
+| Hold Mute/Select | a voice encoder (or a caught voice fader) moves that param on all four voices by the same amount; OLED `ALL VOICES` / `DECAY` / `+24%` |
+| Double-tap | latches it (OLED `ALL LATCHED`); tap again unlatches |
+| SHIFT + Mute/Select | restores every param moved in the last gesture to its start values (`ALL RESTORED`) |
+
+Each voice keeps its start value plus one shared change (unclamped), so the original spacing comes
+back after hitting 0 or 1. Not on SEQ, PERFORM or MASTER FX (`VOICE PAGES ONLY`), not while a step
+is held (step locks win), not while Solo/Arm is held (MOD hold wins), not for ALGO/MODE. A voice
+whose ENGINE control is dark (PRK-4 `labels`) is left alone.
+
 ## PRK-4 · SEQ
 
 Page 5 (Page ▸ from MOD; menu colour #5fd38a). Approved mock-up (2026-12-16):

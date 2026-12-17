@@ -27,14 +27,14 @@ fn round_trip_keeps_every_choice() {
         Some(Target::Handback(Handback::Ableton)),
         Some(Target::Handback(Handback::Generic)),
     ] {
-        let s = Settings { choice };
+        let s = Settings { choice, macros: None };
         assert_eq!(settings::parse(&settings::to_json(&s)), Ok(s));
     }
 }
 
 #[test]
 fn export_names_format_schema_and_version() {
-    let text = settings::to_json(&Settings { choice: Some(Target::Drums) });
+    let text = settings::to_json(&Settings { choice: Some(Target::Drums), macros: None });
     let value: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(value["format"], "xl-control-hub-settings");
     assert_eq!(value["schema"], 1);
@@ -76,7 +76,7 @@ fn apply_writes_choice_and_a_running_hub_sees_it() {
     let dir = temp_dir("apply");
     let mut watcher = ChoiceWatcher::default();
     watcher.note(None);
-    let new = Settings { choice: Some(Target::Handback(Handback::Generic)) };
+    let new = Settings { choice: Some(Target::Handback(Handback::Generic)), macros: None };
     assert_eq!(settings::changes(&settings::current(&dir), &new), ["instrument: auto -> generic"]);
     settings::apply(&dir, &new).unwrap();
     assert_eq!(choice::load(&dir), new.choice);
@@ -134,11 +134,11 @@ fn write_file_round_trips_replaces_and_leaves_no_tmp() {
     let dir = temp_dir("write");
     let path = dir.join("out.json");
     std::fs::write(&path, "old").unwrap();
-    let s = Settings { choice: Some(Target::Drums) };
+    let s = Settings { choice: Some(Target::Drums), macros: None };
     settings::write_file(&path, &s).unwrap();
     assert_eq!(settings::read_file(&path), Ok(s));
     let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
     assert_eq!(names, vec![std::ffi::OsString::from("out.json")]);
     let missing = dir.join("no-such-folder").join("out.json");
-    assert!(settings::write_file(&missing, &Settings { choice: None }).is_err());
+    assert!(settings::write_file(&missing, &Settings { choice: None, macros: None }).is_err());
 }

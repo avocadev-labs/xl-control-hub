@@ -1,6 +1,6 @@
 //! Settings import/export (H10c): one versioned JSON file with the Hub's user settings, so a setup
-//! moves between Macs. Today the only user setting is the instrument choice (`choice.json`); mappings
-//! are compiled in, so they are not part of it (docs/DECISIONS.md #11). Imports are validated strictly
+//! moves between Macs: the instrument choice (`choice.json`) and the PRK-4 macro assignments
+//! (`prk4_macros.json`, H15); mappings are compiled in, so they are not part of it (docs/DECISIONS.md #11). Imports are validated strictly
 //! (format, schema, size, known keys, the choice through `choice::parse_pick`) before anything is written.
 
 use std::fmt;
@@ -11,33 +11,40 @@ use serde::de::{self, Deserializer, MapAccess, Visitor};
 use serde_json::{Map, Value, json};
 
 use crate::choice::{self, Target};
+use crate::config::CHOICE_FILE;
+use crate::prk4::macros::{self, Bank};
 
 /// Value of the `format` key, so an unrelated JSON file is refused.
 pub const FORMAT: &str = "xl-control-hub-settings";
 /// Schema this build reads and writes. A newer one is refused (fields it does not know).
 pub const SCHEMA: u64 = 1;
 /// Largest settings file accepted (bytes); a real one is under 200.
-pub const MAX_FILE: u64 = 4096;
+pub const MAX_FILE: u64 = 16384;
 /// Longest `app_version` string accepted.
 const MAX_VERSION_LEN: usize = 32;
-/// Every key schema 1 knows; anything else is refused.
-const KEYS: [&str; 4] = ["format", "schema", "app_version", "choice"];
+/// Every key schema 1 knows; anything else is refused (`prk4_macros` is optional).
+const KEYS: [&str; 5] = ["format", "schema", "app_version", "choice", "prk4_macros"];
 
 /// The user settings a file carries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     /// The instrument choice (`None` = automatic).
     pub choice: Option<Target>,
+    /// PRK-4 macro assignments (`None` = not in the file: left as they are on import).
+    pub macros: Option<Bank>,
 }
 
 /// The export file contents for `settings` (pretty JSON, newline-terminated).
 pub fn to_json(settings: &Settings) -> String {
-    let value = json!({
+    let mut value = json!({
         "format": FORMAT,
         "schema": SCHEMA,
         "app_version": env!("CARGO_PKG_VERSION"),
         "choice": choice::pick_arg(settings.choice.as_ref()),
     });
+    if let Some(bank) = &settings.macros {
+        value["prk4_macros"] = bank.to_json();
+    }
     format!("{}\n", serde_json::to_string_pretty(&value).unwrap_or_default())
 }
 
@@ -63,7 +70,11 @@ pub fn parse(text: &str) -> Result<Settings, String> {
         return Err("\"app_version\" too long".into());
     }
     let choice = choice::parse_pick(string(object, "choice")?)?;
-    Ok(Settings { choice })
+    let macros = match object.get("prk4_macros") {
+        Some(value) => Some(Bank::from_json(value).map_err(|e| format!("\"prk4_macros\": {e}"))?),
+        None => None,
+    };
+    Ok(Settings { choice, macros })
 }
 
 /// A JSON object whose top-level keys are all distinct: serde_json's own map silently keeps the last
@@ -101,16 +112,20 @@ fn string<'a>(object: &'a Map<String, Value>, key: &str) -> Result<&'a str, Stri
 
 /// The settings now in the support folder `dir`.
 pub fn current(dir: &Path) -> Settings {
-    Settings { choice: choice::load(dir) }
+    Settings { choice: choice::load(dir), macros: Some(macros::load(dir)) }
 }
 
 /// One line per setting that `new` would change compared to `old`; empty when nothing changes.
 pub fn changes(old: &Settings, new: &Settings) -> Vec<String> {
-    if old.choice == new.choice {
-        return Vec::new();
-    }
     let arg = |c: &Option<Target>| choice::pick_arg(c.as_ref());
-    vec![format!("instrument: {} -> {}", arg(&old.choice), arg(&new.choice))]
+    let mut lines = Vec::new();
+    if old.choice != new.choice {
+        lines.push(format!("instrument: {} -> {}", arg(&old.choice), arg(&new.choice)));
+    }
+    if new.macros.is_some() && new.macros != old.macros {
+        lines.push("PRK-4 macro assignments replaced".to_owned());
+    }
+    lines
 }
 
 /// Reads and validates an import file, refusing anything over [`MAX_FILE`] without reading it all.
@@ -139,8 +154,29 @@ pub fn write_file(path: &Path, settings: &Settings) -> Result<(), String> {
     })
 }
 
-/// Applies imported settings to `dir`: `choice.json` is written atomically (`choice::save`), so a
-/// running Hub picks it up through its `ChoiceWatcher` within a second.
+/// Applies imported settings to `dir` all or nothing: every file is written to a pid-suffixed tmp
+/// file first and only renamed into place once all writes succeeded, so a failed write applies
+/// nothing. A running Hub picks `choice.json` up through its `ChoiceWatcher`; the macros need
+/// [`crate::prk4::LinkBridge::reload_macros`].
 pub fn apply(dir: &Path, settings: &Settings) -> Result<(), String> {
-    choice::save(dir, settings.choice.as_ref())
+    let mut files = vec![(CHOICE_FILE, choice::serialize(settings.choice.as_ref()))];
+    if let Some(bank) = &settings.macros {
+        files.push((macros::MACROS_FILE, bank.to_json().to_string()));
+    }
+    let staged: Vec<_> = files
+        .iter()
+        .map(|(name, _)| {
+            let path = dir.join(name);
+            (path.with_extension(format!("json.{}.tmp", std::process::id())), path)
+        })
+        .collect();
+    let written = std::fs::create_dir_all(dir)
+        .and_then(|()| staged.iter().zip(&files).try_for_each(|((tmp, _), (_, text))| std::fs::write(tmp, text)));
+    if let Err(e) = written {
+        staged.iter().for_each(|(tmp, _)| {
+            let _ = std::fs::remove_file(tmp);
+        });
+        return Err(format!("{}: {e}", dir.display()));
+    }
+    staged.iter().try_for_each(|(tmp, path)| std::fs::rename(tmp, path)).map_err(|e| format!("{}: {e}", dir.display()))
 }

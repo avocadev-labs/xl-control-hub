@@ -21,7 +21,7 @@ pub type Offsets = [i16; DESTS.len()];
 /// Encoder rows 1-3 of column A, then of column B (approved mock-up).
 const ENCODERS: [[&str; 3]; 2] = [["cut", "drive", "p1"], ["p2", "send", "level"]];
 
-/// Fader of column A, column B.
+/// SHIFT + fader of column A, column B (H15 moved them under SHIFT).
 const FADERS: [&str; 2] = ["tune", "decay"];
 
 /// PERFORM controls that are not voice buttons (MUTE/TRIG/SOLO are `mapping::voice_button`).
@@ -38,11 +38,11 @@ pub enum PerformControl {
 }
 
 /// Voice (0-based) and control of `id` on PERFORM; `None` for voice buttons, the SHIFT VCF ▸ step
-/// (`mapping::target`) and anything else.
+/// (`mapping::target`), unshifted faders ([`fader`]) and anything else.
 pub fn control(id: ControlId, shift: bool) -> Option<(usize, PerformControl)> {
     let (col, name) = match id {
         ControlId::Encoder { row, col } => (col, *ENCODERS.get(usize::from(col % 2))?.get(usize::from(row))?),
-        ControlId::Fader(col) => (col, FADERS[usize::from(col % 2)]),
+        ControlId::Fader(col) if shift => (col, FADERS[usize::from(col % 2)]),
         ControlId::Button { row: 1, col } => {
             let control = match (col % 2, shift) {
                 (0, false) => PerformControl::HoldFx,
@@ -56,6 +56,22 @@ pub fn control(id: ControlId, shift: bool) -> Option<(usize, PerformControl)> {
     };
     let param = DESTS.iter().position(|d| *d == name)?;
     voice(col).map(|v| (v, PerformControl::Offset(param)))
+}
+
+/// An unshifted PERFORM fader (H15): faders 1-7 are macros M1-M7, fader 8 is SCENE MORPH.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FaderControl {
+    Macro(usize),
+    Scene,
+}
+
+/// What fader `id` does on PERFORM without SHIFT (SHIFT: TUNE/DECAY offsets, [`control`]).
+pub fn fader(id: ControlId, shift: bool) -> Option<FaderControl> {
+    match id {
+        ControlId::Fader(col) if !shift && col < 7 => Some(FaderControl::Macro(usize::from(col))),
+        ControlId::Fader(7) if !shift => Some(FaderControl::Scene),
+        _ => None,
+    }
 }
 
 fn voice(col: u8) -> Option<usize> {

@@ -41,6 +41,12 @@ impl ProfileManager {
         self.profiles[self.active].pages()
     }
 
+    /// Tells the active profile it is being left (Hub quit), so it can undo what it holds on the
+    /// instrument while the link is still up.
+    pub fn leave_active(&mut self) {
+        self.profiles[self.active].leave();
+    }
+
     /// Makes profile `index` active, back on the page it was last on. False if out of range.
     pub fn switch_to(&mut self, index: usize) -> bool {
         let ok = index < self.profiles.len();

@@ -151,3 +151,23 @@
     unlatches: `CONTROL ALL OFF`), while a step is held (locks win),
     under the MOD hold (Solo/Arm wins), and for discrete params (ALGO/MODE). Voices whose ENGINE
     control is dark in PRK-4's `labels` are skipped. OLED: `ALL VOICES` / name / `+24%`.
+
+17. **PERFORM macros sum in the Hub (2026-12-17, H15).** PRK-4's link has one absolute `offset` per
+    (voice, param) and no multi-destination request, so the Hub keeps manual offsets and macro fader
+    positions apart and sends clamp(manual + Σ position × depth) for each cell that changed; PRK-4
+    adds it as a temporary offset (never a stored sound value), so a macro back at the bottom gives
+    the original sound. The manual part changes only by our own input (manual ± delta). Offsets set
+    outside the Hub (PRK-4's PERFORM panel, another source) are a separate base: an outside change
+    sets base = shown − our last-sent part, and we send clamp(base + manual + macros). A preset
+    change, leaving the profile and quitting the Hub (leave runs before shutdown, and its
+    requests are flushed while the link is up) put macros and manual back to neutral by sending each
+    cell we moved back to its base with a per-cell `offset`; never a global `offset_reset`, which
+    would wipe the panel's offsets (review P1/P2). Faders catch again. A reconnect only clears macro,
+    manual, ours and base state and resets the takeover, sending nothing (the old base is stale for the next PRK-4). A settings import reloading
+    the bank cancels an ASSIGN in progress (unsaved) and resends the totals at the current macro
+    positions. Faders 1-7 are M1-M7,
+    the old TUNE/DECAY offsets moved to SHIFT + fader. Assignments (max 4 per macro, params from
+    `DESTS` only) live in `prk4_macros.json` and the settings export (optional key `prk4_macros`,
+    schema stays 1; an import writes both files to tmp first and renames only if all writes worked, then
+    the running profile reloads the bank); never in PRK-4 presets. M5's BBD
+    part waits for H18 (no BBD offset in the link).

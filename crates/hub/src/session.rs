@@ -33,6 +33,8 @@ pub enum Command {
     Pick(Option<Target>),
     /// Forget the remembered choice (delete `choice.json`) and go back to automatic.
     RestoreDefaults,
+    /// The macro file was replaced (settings import): PRK-4 reloads it.
+    ReloadMacros,
 }
 
 /// How a session talks to its host (stdout for the CLI, the window for the app).
@@ -109,7 +111,7 @@ impl Session {
         let bridge: SharedBridge = Rc::new(RefCell::new(LinkBridge::default()));
         let Some(profiles) = ProfileManager::new(vec![
             Box::new(EchoProfile::default()),
-            Box::new(Prk4Profile::new(Rc::clone(&bridge))),
+            Box::new(Prk4Profile::new(Rc::clone(&bridge)).with_store(dir)),
             Box::new(DrumsProfile::new(Rc::clone(&drums))),
         ]) else {
             unreachable!("profiles are always given");
@@ -135,6 +137,11 @@ impl Session {
     /// afterwards so the host still sees it).
     fn run(mut self, running: &AtomicBool, io: &mut dyn SessionIo) {
         let result = panic::catch_unwind(AssertUnwindSafe(|| self.control_loop(running, io)));
+        // Leave first and flush its link requests: the link thread drains them before it stops.
+        self.hub.leave_profile();
+        if let Some(link) = self.link.as_ref() {
+            poll_link(link, &self.bridge, &mut self.links, io);
+        }
         self.hub.shutdown();
         self.hub.take_status().iter().for_each(|line| io.status(line));
         if let Err(payload) = result {
@@ -205,6 +212,7 @@ impl Session {
                 }
                 Err(e) => io.error(&format!("cannot restore defaults: {e}")),
             },
+            Command::ReloadMacros => self.bridge.borrow_mut().reload_macros(),
         }
     }
 

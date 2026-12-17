@@ -156,7 +156,15 @@ impl Shell {
             Ok(Request::ExportSettings) => self.export_settings(),
             Ok(Request::ImportSettings) => self.import_settings(),
             Ok(Request::ImportApply) => match self.import.confirm() {
-                Some(new) => self.send(Command::Pick(new.choice)),
+                Some(new) => match settings::apply(&self.dir, &new) {
+                    Ok(()) => {
+                        self.send(Command::Pick(new.choice));
+                        if new.macros.is_some() {
+                            self.send(Command::ReloadMacros);
+                        }
+                    }
+                    Err(e) => self.error(&format!("import not applied: {e}")),
+                },
                 None => self.error("import rejected: no validated import is pending"),
             },
             Ok(Request::ImportCancel) => {

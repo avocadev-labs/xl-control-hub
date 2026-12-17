@@ -1,0 +1,224 @@
+//! PERFORM macros M1-M7 (H15): each macro fader adds `position × depth` to up to four (voice,
+//! param) offsets. PRK-4's link takes one absolute offset per cell, so the Hub sums the manual
+//! offset and every macro per cell and sends the total (DECISIONS #17). Assignments are Hub
+//! settings (`prk4_macros.json`, in the settings export); fader positions and offsets never are.
+//! No I/O except [`load`]/[`save`], so it is unit tested.
+
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use super::mapping::{VOICES, label};
+use super::perform::{self, Offsets, UNITS};
+use super::routes::DESTS;
+use super::screen::{Screen, VOICE_NAMES};
+
+/// Macro faders (faders 1-7 of PERFORM).
+pub const MACROS: usize = 7;
+/// Destinations per macro.
+pub const MAX_DESTS: usize = 4;
+/// The assignments file in the support folder.
+pub const MACROS_FILE: &str = "prk4_macros.json";
+/// Macro names, M1..M7 (approved mock-up).
+pub const NAMES: [&str; MACROS] =
+    ["GLOBAL FILTER", "DECAY", "GLOBAL PITCH", "DESTRUCTION", "DELAY THROW", "KICK MORPH", "BUILD UP"];
+/// M5's BBD part has no link offset yet (H18).
+const NEEDS_ENGINE: usize = 4;
+
+/// One destination: voice (0-based), [`DESTS`] index, depth in 1/[`UNITS`] (-UNITS..=UNITS).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Dest {
+    pub voice: usize,
+    pub param: usize,
+    pub depth: i16,
+}
+
+/// Every macro's destinations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bank {
+    pub dests: [Vec<Dest>; MACROS],
+}
+
+/// One default destination: voice (0-based), [`DESTS`] name, depth -1..1.
+pub type DefaultDest = (usize, &'static str, f64);
+
+const fn all(name: &'static str, depth: f64) -> [DefaultDest; VOICES] {
+    [(0, name, depth), (1, name, depth), (2, name, depth), (3, name, depth)]
+}
+
+/// The approved defaults (V1 KICK, V2 TOM, V3 SNARE, V4 HAT); a test checks every name is in [`DESTS`].
+pub const DEFAULTS: [[DefaultDest; MAX_DESTS]; MACROS] = [
+    all("cut", 0.5),
+    all("decay", 0.5),
+    all("tune", 0.3),
+    [(0, "drive", 0.6), (1, "drive", 0.6), (2, "p1", 0.5), (3, "p1", 0.5)],
+    all("send", 0.7),
+    [(0, "p1", 0.5), (0, "p2", 0.5), (0, "decay", 0.4), (0, "drive", 0.5)],
+    [(2, "p1", 0.5), (2, "decay", -0.4), (3, "decay", 0.6), (3, "cut", 0.4)],
+];
+
+fn d(&(voice, name, depth): &DefaultDest) -> Dest {
+    // Never falls back for the shipped DEFAULTS (tested).
+    let param = DESTS.iter().position(|p| *p == name).unwrap_or(0);
+    #[allow(clippy::cast_possible_truncation)]
+    let depth = (depth * f64::from(UNITS)).round() as i16;
+    Dest { voice, param, depth }
+}
+
+impl Default for Bank {
+    fn default() -> Self {
+        Self { dests: DEFAULTS.map(|list| list.iter().map(d).collect()) }
+    }
+}
+
+/// Result of touching a destination during ASSIGN.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Touch {
+    /// Now the selected destination (added with depth 0 if new).
+    Selected(Dest),
+    Removed,
+    /// Already four destinations.
+    Full,
+    /// SHIFT-touch on a destination the macro does not have.
+    NotOn,
+}
+
+impl Bank {
+    /// Touch of (`voice`, `param`) for macro `m`; SHIFT (`remove`) deletes it.
+    pub fn touch(&mut self, m: usize, voice: usize, param: usize, remove: bool) -> Touch {
+        let list = &mut self.dests[m];
+        let at = list.iter().position(|t| t.voice == voice && t.param == param);
+        match (at, remove) {
+            (Some(i), true) => {
+                list.remove(i);
+                Touch::Removed
+            }
+            (None, true) => Touch::NotOn,
+            (Some(i), false) => Touch::Selected(list[i]),
+            (None, false) if list.len() >= MAX_DESTS => Touch::Full,
+            (None, false) => {
+                let new = Dest { voice, param, depth: 0 };
+                list.push(new);
+                Touch::Selected(new)
+            }
+        }
+    }
+
+    /// Turns the depth of (`voice`, `param`) on macro `m` by `delta` detents; the new destination.
+    pub fn turn(&mut self, m: usize, voice: usize, param: usize, delta: i16) -> Option<Dest> {
+        let t = self.dests[m].iter_mut().find(|t| t.voice == voice && t.param == param)?;
+        t.depth = perform::relative(t.depth, delta);
+        Some(*t)
+    }
+
+    /// Per-cell sum of `position × depth` (positions 0..=UNITS, 0 = neutral).
+    pub fn contribution(&self, positions: &[i16; MACROS]) -> [[i32; DESTS.len()]; VOICES] {
+        let mut out = [[0; DESTS.len()]; VOICES];
+        for (list, &pos) in self.dests.iter().zip(positions) {
+            for t in list {
+                out[t.voice][t.param] += i32::from(pos) * i32::from(t.depth) / i32::from(UNITS);
+            }
+        }
+        out
+    }
+
+    /// The settings JSON (params by name).
+    pub fn to_json(&self) -> Value {
+        let row = |t: &Dest| json!({"voice": t.voice + 1, "param": DESTS[t.param], "depth": t.depth});
+        json!({"macros": self.dests.iter().map(|l| l.iter().map(row).collect::<Vec<_>>()).collect::<Vec<_>>()})
+    }
+
+    /// Validates [`Bank::to_json`] output.
+    pub fn from_json(value: &Value) -> Result<Self, String> {
+        let lists = value["macros"].as_array().filter(|l| l.len() == MACROS).ok_or("need 7 macros")?;
+        let mut bank = Self { dests: Default::default() };
+        for (slot, list) in bank.dests.iter_mut().zip(lists) {
+            let list = list.as_array().filter(|l| l.len() <= MAX_DESTS).ok_or("at most 4 destinations")?;
+            for t in list {
+                let voice = t["voice"].as_u64().filter(|v| (1..=4).contains(v)).ok_or("voice 1-4")?;
+                let param = DESTS.iter().position(|p| Some(*p) == t["param"].as_str()).ok_or("unknown param")?;
+                let depth = t["depth"].as_i64().filter(|d| d.abs() <= i64::from(UNITS)).ok_or("depth out of range")?;
+                let voice = usize::try_from(voice - 1).map_err(|e| e.to_string())?;
+                if slot.iter().any(|o| o.voice == voice && o.param == param) {
+                    return Err("duplicate destination".into());
+                }
+                slot.push(Dest { voice, param, depth: i16::try_from(depth).map_err(|e| e.to_string())? });
+            }
+        }
+        Ok(bank)
+    }
+}
+
+/// Manual offsets plus macro sums, clamped to -UNITS..=UNITS.
+pub fn totals(manual: &[Offsets; VOICES], contribution: &[[i32; DESTS.len()]; VOICES]) -> [Offsets; VOICES] {
+    std::array::from_fn(|v| std::array::from_fn(|p| clamp(i32::from(manual[v][p]) + contribution[v][p])))
+}
+
+/// `units` clamped to -UNITS..=UNITS.
+pub fn clamp(units: i32) -> i16 {
+    i16::try_from(units.clamp(-i32::from(UNITS), i32::from(UNITS))).unwrap_or(0)
+}
+
+/// Bank stored in `dir`; defaults when missing or invalid.
+pub fn load(dir: &Path) -> Bank {
+    std::fs::read_to_string(dir.join(MACROS_FILE))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .and_then(|v| Bank::from_json(&v).ok())
+        .unwrap_or_default()
+}
+
+/// Writes `bank` to `dir` atomically (tmp file + rename).
+pub fn save(dir: &Path, bank: &Bank) -> Result<(), String> {
+    let path = dir.join(MACROS_FILE);
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    std::fs::create_dir_all(dir)
+        .and_then(|()| std::fs::write(&tmp, bank.to_json().to_string()))
+        .and_then(|()| std::fs::rename(&tmp, &path))
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn title(m: usize) -> String {
+    format!("M{} {}", m + 1, NAMES[m])
+}
+
+/// A destination as `V2 TOM > TUNE`.
+pub fn dest_text(voice: usize, param: usize) -> String {
+    format!("V{} {} > {}", voice + 1, VOICE_NAMES[voice], label(DESTS[param]))
+}
+
+/// A depth as a signed percent (`+12`).
+pub fn depth_text(depth: i16) -> String {
+    format!("{:+}", i32::from(depth) * 100 / i32::from(UNITS))
+}
+
+/// A touched or moved macro fader: name, position and destination count (M5: BBD needs engine).
+pub fn fader_screen(m: usize, position: i16, count: usize) -> Screen {
+    let hint = if m == NEEDS_ENGINE { " BBD:H18" } else { "" };
+    Screen::Control {
+        title: title(m),
+        param: format!("{count} DEST{hint}"),
+        value: format!("{}%", i32::from(position) * 100 / i32::from(UNITS)),
+        hint: None,
+    }
+}
+
+/// ASSIGN held: what to do next (`m` = the touched macro, if any).
+pub fn assign_screen(m: Option<usize>) -> Screen {
+    let (title, param) = match m {
+        None => ("ASSIGN".to_owned(), "TOUCH MACRO FADER".to_owned()),
+        Some(m) => (title(m), "TOUCH A KNOB".to_owned()),
+    };
+    Screen::Control { title, param, value: "SHIFT=DEL".to_owned(), hint: None }
+}
+
+/// The OLED after an ASSIGN touch or turn on macro `m`.
+pub fn touch_screen(m: usize, voice: usize, param: usize, touch: Touch) -> Screen {
+    let value = match touch {
+        Touch::Selected(t) => depth_text(t.depth),
+        Touch::Removed => "REMOVED".to_owned(),
+        Touch::Full => "4 DEST MAX".to_owned(),
+        Touch::NotOn => "NOT ON".to_owned(),
+    };
+    Screen::Control { title: title(m), param: dest_text(voice, param), value, hint: None }
+}

@@ -348,3 +348,17 @@ fn record_cannot_be_armed_before_the_pattern_is_known() {
     assert!(!p.seq_recording());
     assert_eq!(led(&p, ControlId::Nav(Nav::Record)), None);
 }
+
+/// #12: the PRK-4 panel can lock VCF on a held step whose trig is off (panel.html `swLock` leaves
+/// `on` alone), so clearing that lock must still reset the step with `on:false`.
+#[test]
+fn vcf_lock_on_an_off_step_is_reset() {
+    let old = Step { fixed: true, ..Step::default() };
+    let reqs = Step::default().requests(old, 0, 2);
+    assert_eq!(reqs, vec![json!({"type": "step", "voice": 1, "step": 3, "on": false})]);
+    let mut with_cut = Step::default();
+    with_cut.locks[0] = Some(0.5);
+    let reqs = with_cut.requests(old, 0, 2);
+    assert_eq!(reqs[0], json!({"type": "step", "voice": 1, "step": 3, "on": false}));
+    assert_eq!(reqs.len(), 2, "{reqs:?}");
+}

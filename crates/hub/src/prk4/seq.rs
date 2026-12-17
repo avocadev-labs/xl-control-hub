@@ -234,7 +234,9 @@ impl Step {
     pub fn requests(self, old: Self, voice: usize, step: usize) -> Vec<Value> {
         let mut out = Vec::new();
         let mut cur = old;
-        if old.on && (!self.on || (old.fixed && !self.fixed)) {
+        // The PRK-4 panel can lock VCF on a held step whose trig is off (panel.html `swLock`), so a
+        // fixed step is reset whether or not its trig is on.
+        if (old.on && !self.on) || (old.fixed && !self.fixed) {
             out.push(json!({"type": "step", "voice": voice + 1, "step": step + 1, "on": false}));
             cur = Self::default();
         }

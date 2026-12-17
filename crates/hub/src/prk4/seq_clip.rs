@@ -95,9 +95,7 @@ impl Prk4Profile {
 
     /// Shift+Record: restores the steps saved before the last paste or clear (one level).
     pub(super) fn undo_steps(&mut self) {
-        // Only take the snapshot once the pattern is known: until then it must survive for a later undo.
-        let snapshot = if self.seq.known() { self.seq.clip.undo.take() } else { None };
-        let Some((voice, steps)) = snapshot else {
+        let Some((voice, steps)) = self.seq.clip.undo.take().filter(|_| self.seq.known()) else {
             self.say("NOTHING TO UNDO".to_owned());
             return;
         };

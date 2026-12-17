@@ -1407,10 +1407,7 @@ impl Profile for Prk4Profile {
             self.routes = Reported::default();
             self.forget_macros();
             self.offsets = OffsetState::default();
-            // Clipboards and the undo snapshot belong to the user, not to the old connection.
-            let clip = self.seq.clip;
             self.seq = SeqPage::default();
-            self.seq.clip = clip;
             self.labels = Labels::default();
             self.all.reset();
             self.all_screen = None;

@@ -214,3 +214,6 @@
     reply, so a lost acknowledgement is the signal: `OLED_TEXT_FALLBACK_LOST` (3) in a row switches
     to the H12 text pictures until the next connect; `OLED_GRAPHICS = false` forces text only.
     `Screen::draw(.., graphics)` keeps both pictures in one place.
+    The fallback starts after 3 ack timeouts in a row (about 0.9 s with no ack); any ack, including a
+    late one, resets the counter. A device stall of about 1 s (USB hiccup, mode switch) therefore
+    drops the display to text until the next connect.

@@ -140,3 +140,58 @@ fn lost_acks_fall_back_to_text_until_reconnect() {
     let _ = oled.connected();
     assert!(oled.graphics(), "a reconnect tries graphics again");
 }
+
+fn same_pixels(a: &Bitmap, b: &Bitmap) -> bool {
+    (0..64).all(|y| (0..128).all(|x| a.get(x, y) == b.get(x, y)))
+}
+
+fn text_only(f: impl FnOnce(&mut Canvas<'_>)) -> Bitmap {
+    draw(f)
+}
+
+#[test]
+fn text_mode_keeps_the_h12_layout_of_main() {
+    use xl_control_hub::prk4::screen::{Grid, Strip};
+    let on = Ink::On;
+    let control = |hint, gauge| Screen::Control {
+        title: "V1 KICK".into(),
+        param: "TUNE".into(),
+        value: "64".into(),
+        hint,
+        gauge,
+    };
+    let text = |s: &Screen| text_only(|c| s.draw(c, false));
+
+    let expected = text_only(|c| {
+        c.text(0, 0, "V1 KICK", 1, on);
+        c.text(0, 10, "TUNE", 1, on);
+        c.text_centered(26, "64", 2, on);
+    });
+    assert!(same_pixels(&text(&control(None, Some(Gauge::Bar(0.5)))), &expected), "Control: value y 26, no gauge");
+    let with_arrow = text(&control(Some(true), Some(Gauge::Bar(0.5))));
+    assert!((0..64).all(|y| (0..128).all(|x| expected.get(x, y) == with_arrow.get(x, y) || (52..58).contains(&y))));
+    assert!(with_arrow.get(64, 52), "arrow tip at y 54 +-2");
+
+    let banner = Screen::Banner { text: "PAGE 2/6".into(), page: 1 };
+    assert!(
+        same_pixels(&text(&banner), &text_only(|c| c.text_centered(24, "PAGE 2/6", 2, on))),
+        "Banner y 24, no indicator"
+    );
+
+    let message = Screen::Message("V2 MUTE ON".into());
+    assert!(same_pixels(&text(&message), &text_only(|c| c.text_centered(24, "V2 MUTE ON", 2, on))));
+
+    let home_expected = text_only(|c| {
+        c.text(0, 0, "PRK-4", 1, on);
+        c.text_centered(22, "01 SOUND", 2, on);
+        c.text_centered(48, "V1  V2", 1, on);
+    });
+    let strip = Some(Strip { muted: [false; 4], solo: None });
+    let grid = Some(Grid { trigs: [true; 16], playhead: Some(3), held: vec![1] });
+    for (strip, grid, linked) in
+        [(None, None, true), (strip, None, true), (None, grid.clone(), true), (strip, grid, true), (None, None, false)]
+    {
+        let home = Screen::Home { title: "01 SOUND".into(), info: "V1  V2".into(), strip, grid, linked };
+        assert!(same_pixels(&text(&home), &home_expected), "Home y 22/48; no logo, strip or grid");
+    }
+}

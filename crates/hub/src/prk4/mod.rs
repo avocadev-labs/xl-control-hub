@@ -125,7 +125,6 @@ struct Param {
 }
 
 impl Param {
-    /// PRK-4's display text, or a stand-in while only the value is known (after `changed`).
     /// The graphic for this param: a filter icon for the VCF type, a bar for continuous values.
     fn gauge(&self, id: &str) -> Option<Gauge> {
         let filter = self.text.as_deref().filter(|_| id.starts_with("filter")).and_then(FilterKind::from_text);
@@ -133,6 +132,7 @@ impl Param {
         filter.map(Gauge::Filter).or_else(|| self.steps.is_none().then_some(Gauge::Bar(self.value as f32)))
     }
 
+    /// PRK-4's display text, or a stand-in while only the value is known (after `changed`).
     fn shown(&self) -> String {
         match (&self.text, self.steps) {
             (Some(text), _) => text.clone(),

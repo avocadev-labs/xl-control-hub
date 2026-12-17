@@ -224,7 +224,7 @@ fn dialog_worker_exports_imports_and_refuses() {
     let dir = std::env::temp_dir().join(format!("xlch-app-dialog-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("s.json");
-    let current = Settings { choice: Some(Target::Drums) };
+    let current = Settings { choice: Some(Target::Drums), macros: None };
     let out = run(Some(path.clone()), |w, tx| w.export(current.clone(), move |o| tx.send(o).unwrap()));
     assert_eq!(out, Outcome::Exported(path.clone()));
     let out = run(Some(path.clone()), |w, tx| w.import(move |o| tx.send(o).unwrap()));
@@ -239,10 +239,10 @@ fn dialog_worker_exports_imports_and_refuses() {
 fn import_gate_applies_only_a_held_import_once() {
     let mut gate = ImportGate::default();
     assert_eq!(gate.confirm(), None);
-    gate.hold(Settings { choice: None });
-    assert_eq!(gate.confirm(), Some(Settings { choice: None }));
+    gate.hold(Settings { choice: None, macros: None });
+    assert_eq!(gate.confirm(), Some(Settings { choice: None, macros: None }));
     assert_eq!(gate.confirm(), None);
-    gate.hold(Settings { choice: None });
+    gate.hold(Settings { choice: None, macros: None });
     gate.cancel();
     assert_eq!(gate.confirm(), None);
 }
@@ -263,7 +263,7 @@ impl FileDialogs for PanickingDialogs {
 fn dialog_worker_survives_a_panicking_panel() {
     let worker = DialogWorker::new(Arc::new(PanickingDialogs));
     let (tx, rx) = mpsc::channel();
-    assert!(worker.export(Settings { choice: None }, move |o| tx.send(o).unwrap()));
+    assert!(worker.export(Settings { choice: None, macros: None }, move |o| tx.send(o).unwrap()));
     assert!(matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Outcome::ExportFailed(_)));
     let (tx, rx) = mpsc::channel();
     assert!(worker.import(move |o| tx.send(o).unwrap()), "busy flag must be cleared");

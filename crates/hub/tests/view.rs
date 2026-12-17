@@ -40,7 +40,9 @@ fn other_pages_label_their_own_controls() {
     assert_eq!(label(SEQ, ControlId::Encoder { row: 2, col: 0 }, false), None);
     assert_eq!(label(SEQ, ControlId::Fader(4), false), None);
     assert_eq!(view::control(SEQ, ControlId::Encoder { row: 0, col: 0 }, false).unwrap().colour, SEQ_COLOUR);
-    assert_eq!(label(PERFORM, ControlId::Fader(0), false).as_deref(), Some("TUNE OFS"));
+    assert_eq!(label(PERFORM, ControlId::Fader(0), false).as_deref(), Some("M1 GLOBAL FILTER"));
+    assert_eq!(label(PERFORM, ControlId::Fader(0), true).as_deref(), Some("TUNE OFS"));
+    assert_eq!(label(PERFORM, ControlId::Fader(7), false).as_deref(), Some("M8 SCENE MORPH"));
     assert_eq!(label(PERFORM, ControlId::Button { row: 1, col: 1 }, true).as_deref(), Some("RESET ALL"));
     assert_eq!(label(MASTER, ControlId::Fader(7), false).as_deref(), Some("VOLUME"));
     assert_eq!(label(MASTER, ControlId::Button { row: 1, col: 0 }, false).as_deref(), Some("MUTE ALL"));

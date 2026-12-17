@@ -109,7 +109,7 @@ impl Session {
         let bridge: SharedBridge = Rc::new(RefCell::new(LinkBridge::default()));
         let Some(profiles) = ProfileManager::new(vec![
             Box::new(EchoProfile::default()),
-            Box::new(Prk4Profile::new(Rc::clone(&bridge))),
+            Box::new(Prk4Profile::new(Rc::clone(&bridge)).with_store(dir)),
             Box::new(DrumsProfile::new(Rc::clone(&drums))),
         ]) else {
             unreachable!("profiles are always given");

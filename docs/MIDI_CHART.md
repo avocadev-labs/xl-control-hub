@@ -216,13 +216,27 @@ cleared when PRK-4 loads a state. Same voice columns and colours as SOUND (cols 
 |---|---|---|
 | Encoder rows 1-3, A | `offset` `cut` / `drive` / `p1` | relative, 1/128 per detent, offset -1..+1. OLED `V2 CUTOFF +0.15`. LED brighter the larger the offset |
 | Encoder rows 1-3, B | `offset` `p2` / `send` / `level` | as column A |
-| Fader A / B | `offset` `tune` / `decay` | absolute, centre = no offset, soft takeover from the current offset |
+| Faders 1-7 | `offset` (sums) | macros M1-M7 (H15): bottom = neutral, position × depth added to each destination; soft takeover. OLED `M1 GLOBAL FILTER` / `4 DEST` / `50%` (M5: `BBD:H18`, the BBD part needs engine work) |
+| Fader 8 | — | M8 SCENE MORPH (H15b) |
+| SHIFT + fader A / B | `offset` `tune` / `decay` | absolute, centre = no offset, soft takeover from the current offset (moved under SHIFT by H15) |
 | Button row 1, A | `trig` | TRIG; SHIFT: SOLO |
 | Button row 1, B | `mute` | MUTE (SHIFT: MUTE) |
 | Button row 2, A | — | HOLD fx: dark, PRK-4 has no FX hold/freeze (BBD: time, feedback, rate, depth, long, dark) |
 | Button row 2, B | `offset_reset` voice | RESET that voice's offsets; lit while it has any |
 | SHIFT + row 2, A | `filter_n` | VCF ▸ (host param, wraps) |
 | SHIFT + row 2, B | `offset_reset` null | RESET all voices; lit while any voice has an offset |
+
+Macro defaults: M1 GLOBAL FILTER all cutoffs, M2 DECAY all decays, M3 GLOBAL PITCH all tunes,
+M4 DESTRUCTION kick/tom drive + snare/hat P1, M5 DELAY THROW all voice FX sends, M6 KICK MORPH kick
+P1/P2/decay/drive, M7 BUILD UP snare P1/decay + hat decay/cutoff. PRK-4 gets one absolute offset per
+(voice, param): the Hub sends manual + every macro's share, clamped -1..+1 (DECISIONS #17).
+SHIFT RESET also returns the macros to neutral.
+
+**ASSIGN (SHIFT + Solo/Arm, any page):** hold, touch a macro fader (1-7), touch a voice encoder on
+any voice page or PERFORM, turn for ±depth (1/128 per detent), release Solo/Arm to save. OLED
+`M3 GLOBAL PITCH` / `V2 TOM > TUNE` / `+12` (depth in %). SHIFT + touch removes a destination
+(`REMOVED`); a fifth is refused (`4 DEST MAX`). Saved in `prk4_macros.json` and the settings export,
+never in PRK-4 presets; fader positions and offsets are never saved.
 
 Offset controls stay dark until PRK-4 sent `offsets` (an older PRK-4 never does), are forgotten on a
 new connection, and revert on `busy`/error or no echo within 1 s (`prk4/pending.rs`). Values travel

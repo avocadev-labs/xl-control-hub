@@ -58,8 +58,9 @@ fn perform_page_maps_offsets_buttons_and_vcf() {
     assert_eq!(perform::control(enc(0, 7), false), Some((3, Offset(3))), "p2");
     assert_eq!(perform::control(enc(1, 7), false), Some((3, Offset(6))), "send");
     assert_eq!(perform::control(enc(2, 7), false), Some((3, Offset(7))), "level");
-    assert_eq!(perform::control(ControlId::Fader(4), false), Some((2, Offset(0))), "pitch");
-    assert_eq!(perform::control(ControlId::Fader(5), false), Some((2, Offset(1))), "decay");
+    assert_eq!(perform::control(ControlId::Fader(4), true), Some((2, Offset(0))), "SHIFT fader = tune");
+    assert_eq!(perform::control(ControlId::Fader(4), false), None, "unshifted faders are macros");
+    assert_eq!(perform::control(ControlId::Fader(5), true), Some((2, Offset(1))), "decay");
     assert_eq!(perform::control(btn(1, 0), false), Some((0, HoldFx)));
     assert_eq!(perform::control(btn(1, 1), false), Some((0, Reset)));
     assert_eq!(perform::control(btn(1, 1), true), Some((0, ResetAll)));
@@ -112,7 +113,8 @@ fn encoders_faders_and_reset_send_offset_requests() {
     assert!(leds.contains(&(btn(1, 1), VOICE_COLOURS[0].scaled(0.2))), "V1 RESET dim");
     assert!(leds.iter().all(|(c, _)| *c != btn(1, 0)), "HOLD fx dark");
 
-    // Fader: soft takeover from the current offset (0 = centre).
+    // SHIFT + fader: soft takeover from the current offset (0 = centre).
+    profile.handle(PERFORM, &InputEvent::Pressed(ControlId::Nav(Nav::Shift)));
     profile.handle(PERFORM, &fader(0, 0.9));
     assert!(bridge.borrow_mut().take_requests().is_empty(), "not caught yet");
     profile.handle(PERFORM, &fader(0, 0.5));
@@ -120,6 +122,7 @@ fn encoders_faders_and_reset_send_offset_requests() {
     let sent = bridge.borrow_mut().take_requests();
     assert_eq!(sent.last(), Some(&json!({"type": "offset", "voice": 1, "param": "tune", "value": 0.5})));
 
+    profile.handle(PERFORM, &InputEvent::Released(ControlId::Nav(Nav::Shift)));
     profile.handle(PERFORM, &InputEvent::Pressed(btn(1, 3)));
     assert_eq!(bridge.borrow_mut().take_requests(), vec![json!({"type": "offset_reset", "voice": 2})]);
     profile.handle(PERFORM, &InputEvent::Pressed(ControlId::Nav(Nav::Shift)));
@@ -168,6 +171,7 @@ fn offsets_with(voice: usize, param: usize, value: f64) -> Value {
 #[test]
 fn stale_echo_mid_fader_sweep_keeps_takeover() {
     let (mut profile, bridge, now) = known();
+    profile.handle(PERFORM, &InputEvent::Pressed(ControlId::Nav(Nav::Shift)));
     for pos in [0.5, 0.6, 0.7] {
         profile.handle(PERFORM, &fader(0, pos));
     }

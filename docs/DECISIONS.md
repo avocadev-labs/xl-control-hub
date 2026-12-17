@@ -151,3 +151,13 @@
     unlatches: `CONTROL ALL OFF`), while a step is held (locks win),
     under the MOD hold (Solo/Arm wins), and for discrete params (ALGO/MODE). Voices whose ENGINE
     control is dark in PRK-4's `labels` are skipped. OLED: `ALL VOICES` / name / `+24%`.
+
+17. **PERFORM macros sum in the Hub (2026-12-17, H15).** PRK-4's link has one absolute `offset` per
+    (voice, param) and no multi-destination request, so the Hub keeps manual offsets and macro fader
+    positions apart and sends clamp(manual + Σ position × depth) for each cell that changed; PRK-4
+    adds it as a temporary offset (never a stored sound value), so a macro back at the bottom gives
+    the original sound. An outside offset change re-derives the manual part. Faders 1-7 are M1-M7,
+    the old TUNE/DECAY offsets moved to SHIFT + fader. Assignments (max 4 per macro, params from
+    `DESTS` only) live in `prk4_macros.json` and the settings export (optional key `prk4_macros`,
+    schema stays 1; an import takes effect at the next Hub start); never in PRK-4 presets. M5's BBD
+    part waits for H18 (no BBD offset in the link).

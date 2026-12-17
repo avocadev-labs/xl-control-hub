@@ -5,6 +5,7 @@
 
 pub mod control_all;
 pub mod labels;
+pub mod macros;
 pub mod mapping;
 pub mod mod_hold;
 pub mod mutes;
@@ -19,6 +20,7 @@ pub mod view;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -30,6 +32,7 @@ use crate::config::{OLED_OVERLAY_HOLD, PAGE_BANNER_HOLD, PRK4_PENDING_SET, TOUCH
 use crate::profile::{Action, Profile};
 use control_all::{ControlAll, Press};
 use labels::Labels;
+use macros::{Bank, MACROS, Touch};
 use mapping::{
     ENCODER_STEP, ENGINE, LFO_COLOUR, MASTER_COLOUR, MIXER, MOD, MasterButton, PAGES, PERFORM, RouteControl, SEQ,
     SOUND, Takeover, Target, VOICE_COLOURS, VOICES, VoiceButton, is_global, is_switch, label, master_button, position,
@@ -38,7 +41,7 @@ use mapping::{
 use mutes::{Flags, MuteState};
 use offsets::OffsetState;
 use pending::Reported;
-use perform::{Offsets, PerformControl};
+use perform::{FaderControl, Offsets, PerformControl, UNITS};
 use routes::Route;
 use screen::Screen;
 use seq_page::SeqPage;
@@ -158,6 +161,25 @@ pub struct Prk4Profile {
     /// CONTROL ALL on Mute/Select (H14), and its OLED picture (until when, `None` while held).
     all: ControlAll,
     all_screen: Option<(Screen, Option<Instant>)>,
+    /// Macro assignments (H15) and the folder they are saved in (`None` in tests: not saved).
+    bank: Bank,
+    store: Option<PathBuf>,
+    /// Macro fader positions, 0..=UNITS (0 = neutral); temporary, never saved.
+    macro_pos: [i16; MACROS],
+    /// Manual PERFORM offsets (encoders, SHIFT faders); PRK-4 gets these plus the macro sums.
+    manual: [Offsets; VOICES],
+    assign: Option<Assign>,
+}
+
+/// SHIFT + Solo/Arm held (ASSIGN, H15).
+struct Assign {
+    /// The touched macro fader.
+    macro_index: Option<usize>,
+    /// The touched destination (voice, `DESTS` index).
+    dest: Option<(usize, usize)>,
+    screen: Screen,
+    /// The bank changed (saved on release).
+    changed: bool,
 }
 
 impl Prk4Profile {
@@ -185,7 +207,20 @@ impl Prk4Profile {
             labels: Labels::default(),
             all: ControlAll::default(),
             all_screen: None,
+            bank: Bank::default(),
+            store: None,
+            macro_pos: [0; MACROS],
+            manual: [Offsets::default(); VOICES],
+            assign: None,
         }
+    }
+
+    /// Loads the macro assignments from the support folder `dir` and saves changes there.
+    #[must_use]
+    pub fn with_store(mut self, dir: &Path) -> Self {
+        self.bank = macros::load(dir);
+        self.store = Some(dir.to_owned());
+        self
     }
 
     fn value(&self, id: &str) -> Option<f64> {
@@ -387,6 +422,14 @@ impl Prk4Profile {
         }
     }
 
+    /// SHIFT switches PERFORM faders between macros and TUNE/DECAY offsets: they must catch again.
+    fn set_shift(&mut self, on: bool) {
+        self.shift = on;
+        if self.page == PERFORM {
+            self.faders.iter_mut().for_each(Takeover::reset);
+        }
+    }
+
     fn say(&mut self, text: String) {
         if let Some(now) = self.now {
             self.message = Some((text, now + OLED_OVERLAY_HOLD));
@@ -578,9 +621,10 @@ impl Prk4Profile {
     /// away from the new value must catch it again.
     fn offsets_moved(&mut self) {
         let shown = self.offsets.shown();
+        self.manual = macros::manual_of(&shown, &self.bank.contribution(&self.macro_pos));
         for (col, takeover) in self.faders.iter_mut().enumerate() {
             let fader = u8::try_from(col).ok().map(ControlId::Fader);
-            if let Some((voice, PerformControl::Offset(param))) = fader.and_then(|f| perform::control(f, false)) {
+            if let Some((voice, PerformControl::Offset(param))) = fader.and_then(|f| perform::control(f, self.shift)) {
                 takeover.param_moved(perform::to_fader(shown[voice][param]));
             }
         }
@@ -592,12 +636,15 @@ impl Prk4Profile {
         let (true, Some(now)) = (self.offsets.known(), self.now) else {
             return;
         };
-        let Some((voice, PerformControl::Offset(param))) = perform::control(event.id(), false) else {
+        if let Some(fader) = perform::fader(event.id(), self.shift) {
+            self.on_macro_fader(fader, event);
+            return;
+        }
+        let Some((voice, PerformControl::Offset(param))) = perform::control(event.id(), self.shift) else {
             return;
         };
-        let mut want = self.offsets.shown();
-        let current = want[voice][param];
-        want[voice][param] = match *event {
+        let current = self.offsets.shown()[voice][param];
+        let total = match *event {
             InputEvent::Relative { delta, .. } => perform::relative(current, delta),
             InputEvent::Absolute { id: ControlId::Fader(col), value, .. } => {
                 let pos = f64::from(value);
@@ -610,9 +657,51 @@ impl Prk4Profile {
             }
             _ => return,
         };
-        self.say_offset(voice, param, want[voice][param]);
-        if self.offsets.go(want, now) {
-            self.bridge.borrow_mut().requests.push(perform::request(voice, param, want[voice][param]));
+        let macro_part = self.bank.contribution(&self.macro_pos)[voice][param];
+        self.manual[voice][param] = macros::clamp(i32::from(total) - macro_part);
+        self.say_offset(voice, param, total);
+        self.send_offsets(now);
+    }
+
+    /// Sends every cell whose total (manual + macros) differs from what PRK-4 shows.
+    fn send_offsets(&mut self, now: Instant) {
+        let want = macros::totals(&self.manual, &self.bank.contribution(&self.macro_pos));
+        let shown = self.offsets.shown();
+        let mut bridge = self.bridge.borrow_mut();
+        for v in 0..VOICES {
+            for p in 0..routes::DESTS.len() {
+                if want[v][p] != shown[v][p] {
+                    bridge.requests.push(perform::request(v, p, want[v][p]));
+                }
+            }
+        }
+        self.offsets.go(want, now);
+    }
+
+    /// Unshifted PERFORM fader: a macro position (soft takeover from its last position).
+    fn on_macro_fader(&mut self, fader: FaderControl, event: &InputEvent) {
+        let (InputEvent::Absolute { id: ControlId::Fader(col), value, .. }, Some(now)) = (*event, self.now) else {
+            return;
+        };
+        let FaderControl::Macro(m) = fader else {
+            return;
+        };
+        let pos = f64::from(value);
+        let current = f64::from(self.macro_pos[m]) / f64::from(UNITS);
+        if !self.faders.get_mut(usize::from(col)).is_some_and(|t| t.feed(pos, current)) {
+            return;
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        let units = (pos.clamp(0.0, 1.0) * f64::from(UNITS)).round() as i16;
+        self.macro_pos[m] = units;
+        self.show_macro(m);
+        self.send_offsets(now);
+    }
+
+    fn show_macro(&mut self, m: usize) {
+        if let Some(now) = self.now {
+            let screen = macros::fader_screen(m, self.macro_pos[m], self.bank.dests[m].len());
+            self.all_screen = Some((screen, Some(now + OLED_OVERLAY_HOLD)));
         }
     }
 
@@ -626,19 +715,26 @@ impl Prk4Profile {
         let (true, Some(now)) = (self.offsets.known(), self.now) else {
             return;
         };
-        let mut want = self.offsets.shown();
         let (target, text) = match control {
             PerformControl::Reset => (Some(voice), format!("V{} RESET", voice + 1)),
             PerformControl::ResetAll => (None, "RESET ALL".to_owned()),
             PerformControl::Offset(_) | PerformControl::HoldFx => return,
         };
-        for (k, row) in want.iter_mut().enumerate() {
+        for (k, row) in self.manual.iter_mut().enumerate() {
             if target.is_none_or(|v| v == k) {
                 *row = Offsets::default();
             }
         }
+        if target.is_none() {
+            // SHIFT RESET also returns the macros to neutral; their faders must catch again.
+            self.macro_pos = [0; MACROS];
+            self.faders.iter_mut().for_each(Takeover::reset);
+        }
         self.say(text);
-        if self.offsets.go(want, now) {
+        let want = macros::totals(&self.manual, &self.bank.contribution(&self.macro_pos));
+        if target.is_some_and(|v| want[v].iter().any(|&u| u != 0)) {
+            self.send_offsets(now);
+        } else if self.offsets.go(want, now) {
             self.bridge.borrow_mut().requests.push(perform::reset_request(target));
         }
     }
@@ -833,20 +929,79 @@ impl Prk4Profile {
     fn on_mod_event(&mut self, event: &InputEvent) -> bool {
         match *event {
             InputEvent::Pressed(ControlId::Nav(Nav::FunctionA)) => {
-                if !self.shift {
+                if self.shift {
+                    let screen = macros::assign_screen(None);
+                    self.assign = Some(Assign { macro_index: None, dest: None, screen, changed: false });
+                } else {
                     self.mod_hold = Some((None, mod_hold::hold_screen()));
                 }
                 true
             }
             InputEvent::Released(ControlId::Nav(Nav::FunctionA)) => {
                 self.mod_hold = None;
+                if let (Some(assign), Some(dir)) = (self.assign.take(), &self.store)
+                    && assign.changed
+                    && let Err(e) = macros::save(dir, &self.bank)
+                {
+                    eprintln!("macros not saved: {e}");
+                }
                 true
             }
+            _ if self.assign.is_some() => self.on_assign_input(event),
             InputEvent::Touched { id, on: true } => self.on_mod_input(id, None),
             InputEvent::Touched { id, on: false } => self.mod_hold.is_some() && matches!(id, ControlId::Encoder { .. }),
             InputEvent::Relative { id, delta } => self.on_mod_input(id, Some(i32::from(delta.signum()))),
             _ => false,
         }
+    }
+
+    /// ASSIGN held: a macro fader touch picks the macro, a destination touch adds (SHIFT: removes)
+    /// it, a turn sets its depth. Every fader and encoder input is the gesture's.
+    fn on_assign_input(&mut self, event: &InputEvent) -> bool {
+        let id = match *event {
+            InputEvent::Touched { id, on: true }
+            | InputEvent::Relative { id, .. }
+            | InputEvent::Absolute { id, .. } => id,
+            InputEvent::Touched { id, on: false } => id,
+            _ => return false,
+        };
+        let Some(assign) = self.assign.as_mut() else {
+            return false;
+        };
+        match (*event, id) {
+            (InputEvent::Touched { on: true, .. }, ControlId::Fader(col)) if col < 7 => {
+                assign.macro_index = Some(usize::from(col));
+                assign.dest = None;
+                assign.screen = macros::assign_screen(assign.macro_index);
+            }
+            (InputEvent::Touched { on: true, .. }, ControlId::Encoder { .. }) => {
+                let (Some(m), Some((voice, param))) = (assign.macro_index, assign_dest(self.page, id)) else {
+                    return true;
+                };
+                let before = self.bank.dests[m].clone();
+                let touch = self.bank.touch(m, voice, param, self.shift);
+                assign.changed |= self.bank.dests[m] != before;
+                assign.dest = matches!(touch, Touch::Selected(_)).then_some((voice, param));
+                assign.screen = macros::touch_screen(m, voice, param, touch);
+                if let (Touch::Removed, Some(now)) = (touch, self.now) {
+                    self.send_offsets(now);
+                }
+            }
+            (InputEvent::Relative { delta, .. }, ControlId::Encoder { .. }) => {
+                let (Some(m), Some((voice, param))) = (assign.macro_index, assign.dest) else {
+                    return true;
+                };
+                if let Some(t) = self.bank.turn(m, voice, param, delta) {
+                    assign.changed = true;
+                    assign.screen = macros::touch_screen(m, voice, param, Touch::Selected(t));
+                    if let Some(now) = self.now {
+                        self.send_offsets(now);
+                    }
+                }
+            }
+            _ => {}
+        }
+        matches!(id, ControlId::Encoder { .. } | ControlId::Fader(_))
     }
 
     fn on_press(&mut self, control: ControlId) {
@@ -970,7 +1125,9 @@ impl Prk4Profile {
 
     /// What the OLED shows on `page` now (H12): message, control, page pop-up, or home.
     pub fn screen(&self, page: usize) -> Screen {
-        if let Some((_, screen)) = &self.mod_hold {
+        if let Some(assign) = &self.assign {
+            assign.screen.clone()
+        } else if let Some((_, screen)) = &self.mod_hold {
             screen.clone()
         } else if let Some((screen, _)) = &self.all_screen {
             screen.clone()
@@ -989,6 +1146,20 @@ impl Prk4Profile {
             };
             Screen::Home { title: screen::page_title(page), info }
         }
+    }
+}
+
+/// ASSIGN destination of encoder `id` on `page`: a voice knob, or a PERFORM offset encoder.
+fn assign_dest(page: usize, id: ControlId) -> Option<(usize, usize)> {
+    if page == PERFORM {
+        return match perform::control(id, false)? {
+            (voice, PerformControl::Offset(param)) => Some((voice, param)),
+            _ => None,
+        };
+    }
+    match target(page, id, false)? {
+        Target::Knob(param) => mod_hold::dest_of(&param),
+        Target::Step(..) => None,
     }
 }
 
@@ -1040,6 +1211,7 @@ impl Profile for Prk4Profile {
             self.mutes = MuteState::default();
             self.routes = Reported::default();
             self.offsets = OffsetState::default();
+            self.manual = [Offsets::default(); VOICES];
             self.seq = SeqPage::default();
             self.labels = Labels::default();
             self.all.reset();
@@ -1082,13 +1254,15 @@ impl Profile for Prk4Profile {
             return Vec::new();
         }
         match *event {
-            InputEvent::Pressed(ControlId::Nav(Nav::Shift)) => self.shift = true,
-            InputEvent::Released(ControlId::Nav(Nav::Shift)) => self.shift = false,
+            InputEvent::Pressed(ControlId::Nav(Nav::Shift)) => self.set_shift(true),
+            InputEvent::Released(ControlId::Nav(Nav::Shift)) => self.set_shift(false),
             InputEvent::Pressed(control) => self.on_press(control),
             InputEvent::Released(control) => self.seq.release_elsewhere(control),
             InputEvent::Touched { id, on: true } if page == PERFORM => {
-                if let (true, Some((voice, PerformControl::Offset(param)))) =
-                    (self.offsets.known(), perform::control(id, false))
+                if let Some(FaderControl::Macro(m)) = perform::fader(id, self.shift) {
+                    self.show_macro(m);
+                } else if let (true, Some((voice, PerformControl::Offset(param)))) =
+                    (self.offsets.known(), perform::control(id, self.shift))
                 {
                     self.say_offset(voice, param, self.offsets.shown()[voice][param]);
                 }

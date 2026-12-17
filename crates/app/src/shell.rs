@@ -17,6 +17,7 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 use wry::{WebView, WebViewBuilder};
 use xl_control_hub::choice;
 use xl_control_hub::lock::HubLock;
+use xl_control_hub::prk4::macros;
 use xl_control_hub::session::Command;
 use xl_control_hub::settings;
 use xl_control_hub_app::hub_thread::{self, HubThread};
@@ -156,7 +157,12 @@ impl Shell {
             Ok(Request::ExportSettings) => self.export_settings(),
             Ok(Request::ImportSettings) => self.import_settings(),
             Ok(Request::ImportApply) => match self.import.confirm() {
-                Some(new) => self.send(Command::Pick(new.choice)),
+                Some(new) => {
+                    if let Some(Err(e)) = new.macros.as_ref().map(|bank| macros::save(&self.dir, bank)) {
+                        self.error(&format!("macros not imported: {e}"));
+                    }
+                    self.send(Command::Pick(new.choice));
+                }
                 None => self.error("import rejected: no validated import is pending"),
             },
             Ok(Request::ImportCancel) => {

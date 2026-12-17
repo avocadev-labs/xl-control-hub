@@ -4,11 +4,12 @@
 
 use avocado_hal::{ControlId, Rgb};
 
+use super::macros;
 use super::mapping::{
     self, LFO_COLOUR, MASTER, MASTER_COLOUR, MOD, MasterButton, PAGES, PERFORM, RouteControl, SEQ, VOICE_COLOURS,
     VOICES, VoiceButton,
 };
-use super::perform::{self, PerformControl};
+use super::perform::{self, FaderControl, PerformControl};
 use super::routes::DESTS;
 use super::seq;
 
@@ -137,6 +138,11 @@ fn seq_label(id: ControlId, shift: bool) -> Option<String> {
 }
 
 fn perform_label(id: ControlId, shift: bool) -> Option<String> {
+    match perform::fader(id, shift) {
+        Some(FaderControl::Macro(m)) => return Some(format!("M{} {}", m + 1, macros::NAMES[m])),
+        Some(FaderControl::Scene) => return Some("M8 SCENE MORPH".into()),
+        None => {}
+    }
     let (_, control) = perform::control(id, shift)?;
     Some(match control {
         PerformControl::Offset(param) => format!("{} OFS", mapping::label(DESTS[param])),

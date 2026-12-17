@@ -196,7 +196,7 @@ Steps live in PRK-4's saved pattern (link `step` / `track` / `pattern` / `playhe
 | Encoder row 3 | dark |
 | Faders 1-4 | `level_1`..`level_4`, soft takeover; faders 5-8 dark |
 | RECORD | toggles record (lit red; OLED `REC V2  STEP 7`, the selected voice's playing step). Off on leaving the page, on a profile switch and on reconnect. Needs the pattern (dark before) |
-| PLAY | dark: PRK-4's transport belongs to the host (standalone: its own PLAY), no link request |
+| PLAY | `transport` (SHIFT: `tap`), see PRK-4 · Transport; a host plugin answers `HOST TRANSPORT` |
 
 A step press only toggles on release, and not if an encoder turned or a copy/paste/clear gesture
 ran while it was held (like the panel). The page is dark until PRK-4 sent all four `pattern` events, is forgotten on a new
@@ -227,7 +227,7 @@ cleared when PRK-4 loads a state. Same voice columns and colours as SOUND (cols 
 |---|---|---|
 | Encoder rows 1-3, A | `offset` `cut` / `drive` / `p1` | relative, 1/128 per detent, offset -1..+1. OLED `V2 CUTOFF +0.15`. LED brighter the larger the offset |
 | Encoder rows 1-3, B | `offset` `p2` / `send` / `level` | as column A |
-| Faders 1-7 | `offset` (sums) | macros M1-M7 (H15): bottom = neutral, position × depth added to each destination; soft takeover. OLED `M1 GLOBAL FILTER` / `4 DEST` / `50%` (M5: `BBD:H18`, the BBD part needs engine work) |
+| Faders 1-7 | `offset` (sums) | macros M1-M7 (H15): bottom = neutral, position × depth added to each destination; soft takeover. OLED `M1 GLOBAL FILTER` / `4 DEST` / `50%` (M5 DELAY THROW defaults: V1/V3 `send`, global `bbd_feedback` and `master_send`, H18b) |
 | Fader 8 | `offset` (sums) | M8 SCENE MORPH (H15b): bottom = scene A as captured (neutral), top = scene B, linear between; nothing until both scenes are stored; soft takeover. OLED `SCENE A>B` / `A SET  B --` / `42%` |
 | Play | `offset` (none if unchanged) | store scene A (fader 8 below half) or B (half and above): our current offsets, without a jump |
 | SHIFT + Play | `offset` | clear both scenes |
@@ -275,12 +275,23 @@ with the value, switches lit when on; the voice sends in their voice colour.
 | Faders 6-7 | — | dark |
 | Fader 8 | `master_volume` | soft takeover |
 | Button row 1, cols 1-2 | `bbd_long`, `bbd_dark` | toggle; lit when on |
-| Button row 1, col 8 | — | Tap: dark. PRK-4 keeps its standalone tempo in saved state, but the link has no request to set it |
+| Button row 1, col 8 | — | Tap: dark (tap is SHIFT + Play, see Transport) |
 | Button row 2, col 1 | `mute` ×4 | MUTE all (not a toggle); lit while all are muted. Ends solo |
 | Button row 2, col 2 | `mute` ×4 | Unmute all; lit while any is muted. Ends solo |
-| Button row 2, cols 7-8 | — | Stop / Play: dark, the host controls transport (as SEQ PLAY) |
+| Button row 2, cols 7-8 | — | Stop / Play: dark (transport is the Play nav button, see Transport) |
 
 MUTE all / Unmute stay dark until PRK-4 sent `mutes` and revert like any mute (`prk4/mutes.rs`).
+
+## PRK-4 · Transport (every page but PERFORM, H18b)
+
+| Control | Link | Behaviour |
+|---|---|---|
+| Play | `transport` | start if PRK-4's last `status` says stopped, else stop. Standalone only: a plugin answers `host transport`, OLED `HOST TRANSPORT` |
+| SHIFT + Play | `tap` | tap tempo (standalone; same `HOST TRANSPORT` in a host) |
+
+On PERFORM, Play and SHIFT + Play stay the scene store/clear (H15b). Home screen of the voice pages:
+`138 BPM >` from `status` (`>` = playing, `--` without a tempo) above the mute strip; no kit name
+(PRK-4 sends none).
 
 ## Instrument picker (any profile)
 

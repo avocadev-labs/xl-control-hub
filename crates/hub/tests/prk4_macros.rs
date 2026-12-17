@@ -11,6 +11,7 @@ use xl_control_hub::Profile;
 use xl_control_hub::ProfileManager;
 use xl_control_hub::prk4::macros::{self, Bank, Dest, Touch};
 use xl_control_hub::prk4::mapping::{PERFORM, SOUND};
+use xl_control_hub::prk4::perform::{GLOBAL, GLOBAL_PARAMS};
 use xl_control_hub::prk4::routes;
 use xl_control_hub::prk4::{LinkBridge, Prk4Profile, SharedBridge};
 use xl_control_hub::settings;
@@ -61,8 +62,9 @@ fn defaults_match_the_approved_list() {
     // M4 DESTRUCTION: kick/tom drive (5), snare/hat P1 (2).
     let m4: Vec<_> = bank.dests[3].iter().map(|t| (t.voice, t.param)).collect();
     assert_eq!(m4, vec![(0, 5), (1, 5), (2, 2), (3, 2)]);
-    // M5 DELAY THROW: voice FX sends only.
-    assert!(bank.dests[4].iter().all(|t| t.param == 6));
+    // M5 DELAY THROW: kick/snare FX send (6), then BBD feedback (1) and master send (5) (H18b).
+    let m5: Vec<_> = bank.dests[4].iter().map(|t| (t.voice, t.param)).collect();
+    assert_eq!(m5, vec![(0, 6), (2, 6), (GLOBAL, 1), (GLOBAL, 5)]);
 }
 
 #[test]
@@ -75,7 +77,7 @@ fn macros_on_one_cell_are_summed_and_clamped() {
     pos[1] = 128;
     let sum = bank.contribution(&pos);
     assert_eq!(sum[0][4], 256);
-    let mut manual_up = [[0; 8]; 4];
+    let mut manual_up = [[0; 8]; 5];
     manual_up[0][4] = 100;
     assert_eq!(macros::totals(&manual_up, &sum)[0][4], 256, "clamped at +1");
 }
@@ -102,10 +104,10 @@ fn macro_fader_sends_totals_and_neutral_restores() {
 }
 
 #[test]
-fn m5_marks_the_bbd_part() {
+fn m5_has_no_bbd_marker_any_more() {
     let (mut profile, _, _) = known();
     profile.handle(PERFORM, &touch(ControlId::Fader(4)));
-    assert_eq!(profile.screen(PERFORM).lines()[1], "4 DEST BBD:H18");
+    assert_eq!(profile.screen(PERFORM).lines()[1], "4 DEST");
 }
 
 #[test]
@@ -249,8 +251,9 @@ fn leaving_the_profile_returns_macros_to_neutral() {
 #[test]
 fn every_default_destination_name_resolves() {
     for (voice, name, _) in macros::DEFAULTS.iter().flatten() {
-        assert!(*voice < 4);
-        assert!(routes::DESTS.contains(name), "{name} is not a destination");
+        let names = if *voice == GLOBAL { &GLOBAL_PARAMS } else { &routes::DESTS };
+        assert!(*voice <= GLOBAL);
+        assert!(names.contains(name), "{name} is not a destination");
     }
 }
 

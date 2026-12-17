@@ -23,7 +23,8 @@ pub enum Screen {
     Banner { text: String, page: usize },
     /// `PRK-4`, `01 SOUND`, and an info line built only from what the Hub knows; with graphics,
     /// the voice strip (voice pages), the step grid (SEQ), or the logo before the link is up.
-    Home { title: String, info: String, strip: Option<Strip>, grid: Option<Grid>, linked: bool },
+    /// `tempo` is PRK-4's `status` line (`138 BPM >`, H18b) on the voice pages.
+    Home { title: String, info: String, tempo: Option<String>, strip: Option<Strip>, grid: Option<Grid>, linked: bool },
 }
 
 /// The graphic under a control's value.
@@ -63,7 +64,9 @@ impl Screen {
         match self {
             Self::Message(text) | Self::Banner { text, .. } => vec![text.clone()],
             Self::Control { title, param, value, .. } => vec![title.clone(), param.clone(), value.clone()],
-            Self::Home { title, info, .. } => vec!["PRK-4".to_owned(), title.clone(), info.clone()],
+            Self::Home { title, info, tempo, .. } => {
+                vec!["PRK-4".to_owned(), title.clone(), tempo.clone().unwrap_or_else(|| info.clone())]
+            }
         }
     }
 
@@ -96,7 +99,7 @@ impl Screen {
                     gfx::page_indicator(canvas, 42, PAGES.len(), *page);
                 }
             }
-            Self::Home { title, info, strip, grid, linked } => {
+            Self::Home { title, info, tempo, strip, grid, linked } => {
                 if graphics && !linked {
                     gfx::logo(canvas);
                     canvas.text_centered(54, info, 1, Ink::On);
@@ -104,7 +107,11 @@ impl Screen {
                 }
                 canvas.text(0, 0, "PRK-4", 1, Ink::On);
                 let grid = grid.as_ref().filter(|_| graphics);
-                canvas.text_centered(if grid.is_some() { 12 } else { 22 }, title, 2, Ink::On);
+                let high = grid.is_some() || tempo.is_some();
+                canvas.text_centered(if high { 12 } else { 22 }, title, 2, Ink::On);
+                if let Some(tempo) = tempo {
+                    canvas.text_centered(30, tempo, 1, Ink::On);
+                }
                 match (graphics, strip, grid) {
                     (true, _, Some(g)) => {
                         canvas.text_centered(30, info, 1, Ink::On);

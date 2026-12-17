@@ -9,7 +9,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::mapping::{VOICES, label};
-use super::perform::{self, Offsets, UNITS};
+use super::perform::{self, GLOBAL, GLOBAL_PARAMS, Offsets, ROWS, Table, UNITS};
 use super::routes::DESTS;
 use super::screen::{Gauge, Screen, VOICE_NAMES};
 
@@ -22,10 +22,8 @@ pub const MACROS_FILE: &str = "prk4_macros.json";
 /// Macro names, M1..M7 (approved mock-up).
 pub const NAMES: [&str; MACROS] =
     ["GLOBAL FILTER", "DECAY", "GLOBAL PITCH", "DESTRUCTION", "DELAY THROW", "KICK MORPH", "BUILD UP"];
-/// M5's BBD part has no link offset yet (H18).
-const NEEDS_ENGINE: usize = 4;
 
-/// One destination: voice (0-based), [`DESTS`] index, depth in 1/[`UNITS`] (-UNITS..=UNITS).
+/// One destination: voice (0-based) or [`GLOBAL`], [`DESTS`] (or [`GLOBAL_PARAMS`]) index, depth in 1/[`UNITS`] (-UNITS..=UNITS).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Dest {
     pub voice: usize,
@@ -68,27 +66,33 @@ pub struct Bank {
     pub scenes: [Option<Scene>; SCENES],
 }
 
-/// One default destination: voice (0-based), [`DESTS`] name, depth -1..1.
+/// One default destination: voice (0-based) or [`GLOBAL`], param name, depth -1..1.
 pub type DefaultDest = (usize, &'static str, f64);
 
 const fn all(name: &'static str, depth: f64) -> [DefaultDest; VOICES] {
     [(0, name, depth), (1, name, depth), (2, name, depth), (3, name, depth)]
 }
 
-/// The approved defaults (V1 KICK, V2 TOM, V3 SNARE, V4 HAT); a test checks every name is in [`DESTS`].
+/// The approved defaults (V1 KICK, V2 TOM, V3 SNARE, V4 HAT); a test checks every name is known.
+/// M5 DELAY THROW feeds the BBD through the global offsets (H18b).
 pub const DEFAULTS: [[DefaultDest; MAX_DESTS]; MACROS] = [
     all("cut", 0.5),
     all("decay", 0.5),
     all("tune", 0.3),
     [(0, "drive", 0.6), (1, "drive", 0.6), (2, "p1", 0.5), (3, "p1", 0.5)],
-    all("send", 0.7),
+    [(0, "send", 0.7), (2, "send", 0.7), (GLOBAL, "bbd_feedback", 0.4), (GLOBAL, "master_send", 0.5)],
     [(0, "p1", 0.5), (0, "p2", 0.5), (0, "decay", 0.4), (0, "drive", 0.5)],
     [(2, "p1", 0.5), (2, "decay", -0.4), (3, "decay", 0.6), (3, "cut", 0.4)],
 ];
 
+/// Param names of a row: [`GLOBAL_PARAMS`] for [`GLOBAL`], else [`DESTS`].
+fn names(row: usize) -> &'static [&'static str; DESTS.len()] {
+    if row == GLOBAL { &GLOBAL_PARAMS } else { &DESTS }
+}
+
 fn d(&(voice, name, depth): &DefaultDest) -> Dest {
     // Never falls back for the shipped DEFAULTS (tested).
-    let param = DESTS.iter().position(|p| *p == name).unwrap_or(0);
+    let param = names(voice).iter().position(|p| *p == name).unwrap_or(0);
     #[allow(clippy::cast_possible_truncation)]
     let depth = (depth * f64::from(UNITS)).round() as i16;
     Dest { voice, param, depth }
@@ -141,8 +145,8 @@ impl Bank {
     }
 
     /// Per-cell sum of `position × depth` (positions 0..=UNITS, 0 = neutral).
-    pub fn contribution(&self, positions: &[i16; MACROS]) -> [[i32; DESTS.len()]; VOICES] {
-        let mut out = [[0; DESTS.len()]; VOICES];
+    pub fn contribution(&self, positions: &[i16; MACROS]) -> [[i32; DESTS.len()]; ROWS] {
+        let mut out = [[0; DESTS.len()]; ROWS];
         for (list, &pos) in self.dests.iter().zip(positions) {
             for t in list {
                 out[t.voice][t.param] += i32::from(pos) * i32::from(t.depth) / i32::from(UNITS);
@@ -152,19 +156,31 @@ impl Bank {
     }
 
     /// Per-cell part of SCENE MORPH at `pos` (0..=UNITS, 0 = neutral): `f × (B − A)`, zero
-    /// unless both scenes are stored. `f` runs 0..1 along fader 8: a straight line, or bent
+    /// unless both scenes are stored; the global row stays zero (scenes hold voices only). `f` runs 0..1 along fader 8: a straight line, or bent
     /// through `knot` after a capture between the ends (DECISIONS #18).
-    pub fn scene_part(&self, pos: i16, knot: Option<Knot>) -> [[i32; DESTS.len()]; VOICES] {
+    pub fn scene_part(&self, pos: i16, knot: Option<Knot>) -> [[i32; DESTS.len()]; ROWS] {
+        let mut out = [[0; DESTS.len()]; ROWS];
         let [Some(a), Some(b)] = &self.scenes else {
-            return [[0; DESTS.len()]; VOICES];
+            return out;
         };
         let (num, den) = morph_fraction(pos, knot);
-        std::array::from_fn(|v| std::array::from_fn(|p| num * (i32::from(b[v][p]) - i32::from(a[v][p])) / den))
+        for v in 0..VOICES {
+            out[v] = std::array::from_fn(|p| num * (i32::from(b[v][p]) - i32::from(a[v][p])) / den);
+        }
+        out
     }
 
-    /// The settings JSON (params by name; scenes as unit rows in [`DESTS`] order).
+    /// The settings JSON (params by name, a global destination has no `voice`; scenes as unit
+    /// rows in [`DESTS`] order).
     pub fn to_json(&self) -> Value {
-        let row = |t: &Dest| json!({"voice": t.voice + 1, "param": DESTS[t.param], "depth": t.depth});
+        let row = |t: &Dest| {
+            let name = names(t.voice)[t.param];
+            if t.voice == GLOBAL {
+                json!({"param": name, "depth": t.depth})
+            } else {
+                json!({"voice": t.voice + 1, "param": name, "depth": t.depth})
+            }
+        };
         json!({
             "version": BANK_VERSION,
             "macros": self.dests.iter().map(|l| l.iter().map(row).collect::<Vec<_>>()).collect::<Vec<_>>(),
@@ -188,10 +204,15 @@ impl Bank {
         for (slot, list) in bank.dests.iter_mut().zip(lists) {
             let list = list.as_array().filter(|l| l.len() <= MAX_DESTS).ok_or("at most 4 destinations")?;
             for t in list {
-                let voice = t["voice"].as_u64().filter(|v| (1..=4).contains(v)).ok_or("voice 1-4")?;
-                let param = DESTS.iter().position(|p| Some(*p) == t["param"].as_str()).ok_or("unknown param")?;
+                let voice = match &t["voice"] {
+                    Value::Null => GLOBAL,
+                    v => {
+                        let v = v.as_u64().filter(|v| (1..=4).contains(v)).ok_or("voice 1-4")?;
+                        usize::try_from(v - 1).map_err(|e| e.to_string())?
+                    }
+                };
+                let param = names(voice).iter().position(|p| Some(*p) == t["param"].as_str()).ok_or("unknown param")?;
                 let depth = t["depth"].as_i64().filter(|d| d.abs() <= i64::from(UNITS)).ok_or("depth out of range")?;
-                let voice = usize::try_from(voice - 1).map_err(|e| e.to_string())?;
                 if slot.iter().any(|o| o.voice == voice && o.param == param) {
                     return Err("duplicate destination".into());
                 }
@@ -229,7 +250,7 @@ pub fn scene_screen(scenes: &[Option<Scene>; SCENES], pos: i16) -> Screen {
 }
 
 /// Outside offsets plus our per-cell sums, clamped to -UNITS..=UNITS.
-pub fn totals(manual: &[Offsets; VOICES], contribution: &[[i32; DESTS.len()]; VOICES]) -> [Offsets; VOICES] {
+pub fn totals(manual: &Table, contribution: &[[i32; DESTS.len()]; ROWS]) -> Table {
     std::array::from_fn(|v| std::array::from_fn(|p| clamp(i32::from(manual[v][p]) + contribution[v][p])))
 }
 
@@ -261,8 +282,11 @@ fn title(m: usize) -> String {
     format!("M{} {}", m + 1, NAMES[m])
 }
 
-/// A destination as `V2 TOM > TUNE`.
+/// A destination as `V2 TOM > TUNE` (`GLOBAL > FEEDBACK`).
 pub fn dest_text(voice: usize, param: usize) -> String {
+    if voice == GLOBAL {
+        return format!("GLOBAL > {}", label(GLOBAL_PARAMS[param]));
+    }
     format!("V{} {} > {}", voice + 1, VOICE_NAMES[voice], label(DESTS[param]))
 }
 
@@ -271,12 +295,11 @@ pub fn depth_text(depth: i16) -> String {
     format!("{:+}", i32::from(depth) * 100 / i32::from(UNITS))
 }
 
-/// A touched or moved macro fader: name, position and destination count (M5: BBD needs engine).
+/// A touched or moved macro fader: name, position and destination count.
 pub fn fader_screen(m: usize, position: i16, count: usize) -> Screen {
-    let hint = if m == NEEDS_ENGINE { " BBD:H18" } else { "" };
     Screen::Control {
         title: title(m),
-        param: format!("{count} DEST{hint}"),
+        param: format!("{count} DEST"),
         value: format!("{}%", i32::from(position) * 100 / i32::from(UNITS)),
         hint: None,
         gauge: Some(Gauge::Bar(unit(position))),

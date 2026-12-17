@@ -116,7 +116,7 @@
 
 13. **OLED home shows only what the Hub knows (2026-12-16, H12).** The approved mock-up's home screen
     has BPM and KIT, but the link carries neither (and `preset` events carry no name), so the info
-    line is the link/mute state instead; BPM/KIT come with H18. The screen is a pure `Screen` value
+    line is the link/mute state instead; BPM came with H18b (#21), KIT has no source. The screen is a pure `Screen` value
     (`prk4/screen.rs`) so tests check its text; touch info holds while touched, 1.5 s after release.
 
 14. **MOD hold gesture uses only the existing link `route` (2026-12-16, H13).** Solo/Arm held on any
@@ -170,7 +170,7 @@
     `DESTS` only) live in `prk4_macros.json` and the settings export (optional key `prk4_macros`,
     schema stays 1; an import writes both files to tmp first and renames only if all writes worked, then
     the running profile reloads the bank); never in PRK-4 presets. M5's BBD
-    part waits for H18 (no BBD offset in the link).
+    part came with H18b (#21).
 18. **SCENE MORPH is one more summed part (2026-12-17, H15b).** A scene is our part of the offsets
     (manual + macros + morph as sent, clamped per cell, `DESTS` only, so ALGO and MODE are never in it) at
     the time Play is pressed: fader 8 below half stores A, from half up B. Fader 8 adds
@@ -217,3 +217,14 @@
     The fallback starts after 3 ack timeouts in a row (about 0.9 s with no ack); any ack, including a
     late one, resets the counter. A device stall of about 1 s (USB hiccup, mode switch) therefore
     drops the display to text until the next connect.
+21. **PRK-4 status, transport and global offsets (2026-12-17, H18b).** The home line shows tempo and
+    a play marker from PRK-4's `status` (PRK-4 §51); no kit, PRK-4 sends none. Transport lives on the
+    Play nav button outside PERFORM (PERFORM keeps Play = scene store): Play toggles from the last
+    reported `playing`, SHIFT + Play taps; a `host transport` error shows `HOST TRANSPORT`. The global
+    BBD/master offsets are a fifth offset row (`perform::GLOBAL`, `GLOBAL_PARAMS` order) that runs
+    through the same accounting as the voices (`base`/`ours`/`manual`, pending echoes, neutral
+    restores per cell, reconnect forgets and sends nothing; SHIFT RESET clears it like PRK-4's
+    voice-less reset, a voice RESET leaves it). Scenes stay voice-only. A macro destination without
+    `voice` in `prk4_macros.json` is global; older files (all with `voice`) load unchanged. M5 DELAY
+    THROW now defaults to V1/V3 send + BBD feedback + master send. ASSIGN still picks destinations
+    by touching voice knobs only, so a global destination comes from the defaults or a settings file.

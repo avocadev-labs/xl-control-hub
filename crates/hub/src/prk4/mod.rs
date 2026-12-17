@@ -18,6 +18,7 @@ pub mod screen;
 pub mod seq;
 mod seq_clip;
 pub mod seq_page;
+pub mod status;
 pub mod view;
 
 use std::cell::RefCell;
@@ -44,7 +45,7 @@ use mapping::{
 use mutes::{Flags, MuteState};
 use offsets::OffsetState;
 use pending::Reported;
-use perform::{FaderControl, Offsets, PerformControl, UNITS};
+use perform::{FaderControl, GLOBAL, Offsets, PerformControl, ROWS, Table, UNITS};
 use routes::Route;
 use screen::{Gauge, Screen, Strip};
 use seq_page::SeqPage;
@@ -187,14 +188,18 @@ pub struct Prk4Profile {
     scene_pos: i16,
     /// Manual PERFORM offsets (encoders, SHIFT faders); PRK-4 gets these plus the macro sums.
     /// Unclamped (i32): clamping here would lose what saturation hides, so only `want` clamps.
-    manual: [[i32; routes::DESTS.len()]; VOICES],
+    manual: [[i32; routes::DESTS.len()]; ROWS],
     /// SCENE MORPH bend after a capture between the ends of fader 8.
     scene_knot: Option<macros::Knot>,
     /// Offsets set outside the Hub (PRK-4's own PERFORM panel, another source): kept under ours
     /// and restored on neutral.
-    base: [Offsets; VOICES],
+    base: Table,
     /// Our part of what PRK-4 holds (last sent total minus `base`); neutral undoes only this.
-    ours: [Offsets; VOICES],
+    ours: Table,
+    /// PRK-4's last `status` (tempo, playing); `None` from an older PRK-4 or before the first.
+    status: Option<status::Status>,
+    /// Play state we requested that no `status` has confirmed yet; a quick second press toggles from it.
+    pending_play: Option<bool>,
     assign: Option<Assign>,
 }
 
@@ -238,10 +243,12 @@ impl Prk4Profile {
             store: None,
             macro_pos: [0; MACROS],
             scene_pos: 0,
-            manual: [[0; routes::DESTS.len()]; VOICES],
+            manual: [[0; routes::DESTS.len()]; ROWS],
             scene_knot: None,
-            base: [Offsets::default(); VOICES],
-            ours: [Offsets::default(); VOICES],
+            base: [Offsets::default(); ROWS],
+            ours: [Offsets::default(); ROWS],
+            status: None,
+            pending_play: None,
             assign: None,
         }
     }
@@ -279,19 +286,33 @@ impl Prk4Profile {
                 }
             }
             Some("offsets") => {
-                if let Some(values) = perform::parse(&frame["values"])
+                if let Some(values) = perform::parse_frame(frame)
                     && self.offsets.report(values)
                 {
                     self.offsets_moved();
                 }
+            }
+            Some("status") => {
+                self.status = status::parse(frame);
+                self.pending_play = None;
             }
             Some("pattern") => self.seq.report_row(frame),
             Some("labels") => self.labels.report(frame),
             Some("playhead") => self.seq.report_playhead(frame),
             Some("error") => {
                 let request = &frame["request"];
+                if matches!(request["type"].as_str(), Some("transport" | "tap")) {
+                    self.say("HOST TRANSPORT".to_owned());
+                    return;
+                }
+                if request["type"] == "offset" && request["voice"].is_null() {
+                    if self.offsets.refused(GLOBAL) {
+                        self.offsets_reverted();
+                    }
+                    return;
+                }
                 if request["type"] == "offset_reset" && request["voice"].is_null() {
-                    if (0..VOICES).fold(false, |any, v| self.offsets.refused(v) | any) {
+                    if (0..ROWS).fold(false, |any, v| self.offsets.refused(v) | any) {
                         self.offsets_reverted();
                     }
                     return;
@@ -670,7 +691,7 @@ impl Prk4Profile {
     fn offsets_reverted(&mut self) {
         let shown = self.offsets.shown();
         let contribution = self.auto_part();
-        for v in 0..VOICES {
+        for v in 0..ROWS {
             for p in 0..routes::DESTS.len() {
                 let ours = shown[v][p] - self.base[v][p];
                 if ours != self.ours[v][p] {
@@ -730,15 +751,15 @@ impl Prk4Profile {
     }
 
     /// Totals PRK-4 should hold: outside offsets plus manual plus macro sums, clamped.
-    fn want(&self) -> [Offsets; VOICES] {
+    fn want(&self) -> Table {
         let contribution = self.auto_part();
-        let ours: [[i32; routes::DESTS.len()]; VOICES] =
+        let ours: [[i32; routes::DESTS.len()]; ROWS] =
             std::array::from_fn(|v| std::array::from_fn(|p| self.manual[v][p] + contribution[v][p]));
         macros::totals(&self.base, &ours)
     }
 
     /// Macro sums plus the SCENE MORPH part, per cell (unclamped).
-    fn auto_part(&self) -> [[i32; routes::DESTS.len()]; VOICES] {
+    fn auto_part(&self) -> [[i32; routes::DESTS.len()]; ROWS] {
         let macros = self.bank.contribution(&self.macro_pos);
         let scene = self.bank.scene_part(self.scene_pos, self.scene_knot);
         std::array::from_fn(|v| std::array::from_fn(|p| macros[v][p] + scene[v][p]))
@@ -762,15 +783,16 @@ impl Prk4Profile {
             }
             // Our part of what PRK-4 gets: the part saturation hides is dropped, so the ends of
             // fader 8 give the scenes exactly while the sent value stays put.
-            let heard: [[i32; routes::DESTS.len()]; VOICES] = std::array::from_fn(|v| {
+            let heard: [[i32; routes::DESTS.len()]; ROWS] = std::array::from_fn(|v| {
                 std::array::from_fn(|p| i32::from(self.want()[v][p]) - i32::from(self.base[v][p]))
             });
             let slot = usize::from(self.scene_pos >= UNITS / 2);
-            self.bank.scenes[slot] = Some(heard.map(|row| row.map(macros::clamp)));
+            // Scenes hold the voices only; the global row has no scene part, so `manual` keeps it.
+            self.bank.scenes[slot] = Some(std::array::from_fn(|v| heard[v].map(macros::clamp)));
             let inside = self.scene_pos > 0 && self.scene_pos < UNITS;
             self.scene_knot = inside.then_some(macros::Knot { pos: self.scene_pos, slot });
             let after = self.auto_part();
-            for v in 0..VOICES {
+            for v in 0..ROWS {
                 for p in 0..routes::DESTS.len() {
                     self.manual[v][p] = heard[v][p] - after[v][p];
                 }
@@ -787,8 +809,24 @@ impl Prk4Profile {
         }
     }
 
+    /// Play outside PERFORM starts or stops PRK-4; SHIFT + Play taps its tempo (standalone only:
+    /// in a host PRK-4 answers "host transport", shown on the OLED).
+    fn on_transport(&mut self) {
+        if self.params.is_empty() {
+            return;
+        }
+        let request = if self.shift {
+            status::tap_request()
+        } else {
+            let play = !self.pending_play.unwrap_or_else(|| self.status.is_some_and(|s| s.playing));
+            self.pending_play = Some(play);
+            status::transport_request(play)
+        };
+        self.bridge.borrow_mut().requests.push(request);
+    }
+
     /// Records our part of `want` (what neutral must undo).
-    fn note_ours(&mut self, want: &[Offsets; VOICES]) {
+    fn note_ours(&mut self, want: &Table) {
         self.ours = std::array::from_fn(|v| std::array::from_fn(|p| want[v][p] - self.base[v][p]));
     }
 
@@ -798,7 +836,7 @@ impl Prk4Profile {
         self.note_ours(&want);
         let shown = self.offsets.shown();
         let mut bridge = self.bridge.borrow_mut();
-        for v in 0..VOICES {
+        for v in 0..ROWS {
             for p in 0..routes::DESTS.len() {
                 if want[v][p] != shown[v][p] {
                     bridge.requests.push(perform::request(v, p, want[v][p]));
@@ -840,12 +878,12 @@ impl Prk4Profile {
         self.macro_pos = [0; MACROS];
         self.scene_pos = 0;
         self.scene_knot = None;
-        self.manual = [[0; routes::DESTS.len()]; VOICES];
+        self.manual = [[0; routes::DESTS.len()]; ROWS];
         self.faders.iter_mut().for_each(Takeover::reset);
         let mut target = self.offsets.shown();
         {
             let mut bridge = self.bridge.borrow_mut();
-            for v in 0..VOICES {
+            for v in 0..ROWS {
                 for p in 0..routes::DESTS.len() {
                     if self.ours[v][p] != 0 {
                         target[v][p] = self.base[v][p];
@@ -854,7 +892,7 @@ impl Prk4Profile {
                 }
             }
         }
-        self.ours = [Offsets::default(); VOICES];
+        self.ours = [Offsets::default(); ROWS];
         if let (true, Some(now)) = (self.offsets.known(), self.now) {
             self.offsets.go(target, now);
         }
@@ -866,9 +904,11 @@ impl Prk4Profile {
         self.macro_pos = [0; MACROS];
         self.scene_pos = 0;
         self.scene_knot = None;
-        self.manual = [[0; routes::DESTS.len()]; VOICES];
-        self.ours = [Offsets::default(); VOICES];
-        self.base = [Offsets::default(); VOICES];
+        self.manual = [[0; routes::DESTS.len()]; ROWS];
+        self.ours = [Offsets::default(); ROWS];
+        self.base = [Offsets::default(); ROWS];
+        self.status = None;
+        self.pending_play = None;
         self.faders.iter_mut().for_each(Takeover::reset);
     }
 
@@ -903,8 +943,9 @@ impl Prk4Profile {
             PerformControl::ResetAll => (None, "RESET ALL".to_owned()),
             PerformControl::Offset(_) | PerformControl::HoldFx => return,
         };
-        // RESET drops every offset of the voice in PRK-4, outside ones included.
-        for k in (0..VOICES).filter(|&k| target.is_none_or(|v| v == k)) {
+        // RESET drops every offset of the voice in PRK-4, outside ones included (SHIFT: the
+        // global row too, as PRK-4's voice-less reset clears it).
+        for k in (0..ROWS).filter(|&k| target.is_none_or(|v| v == k)) {
             self.manual[k] = [0; routes::DESTS.len()];
             self.base[k] = Offsets::default();
         }
@@ -939,7 +980,7 @@ impl Prk4Profile {
     }
 
     /// PERFORM LEDs: dark until PRK-4 reported offsets; encoders brighter the larger the offset,
-    /// RESET lit while that voice (SHIFT: any voice) has an offset, HOLD fx dark.
+    /// RESET lit while that voice (SHIFT: any row, global included) has an offset, HOLD fx dark.
     fn perform_led(&self, control: ControlId) -> Option<Option<Rgb>> {
         let (voice, control) = perform::control(control, self.shift)?;
         if !self.offsets.known() || control == PerformControl::HoldFx {
@@ -955,7 +996,7 @@ impl Prk4Profile {
                 colour.scaled(level)
             }
             PerformControl::Reset if active(voice) => colour,
-            PerformControl::ResetAll if (0..VOICES).any(active) => colour,
+            PerformControl::ResetAll if (0..ROWS).any(active) => colour,
             _ => colour.scaled(MUTED_DIM),
         }))
     }
@@ -1350,7 +1391,8 @@ impl Prk4Profile {
                 (screen::home_info(linked, muted), None)
             };
             let strip = muted.filter(|_| page != SEQ).map(|muted| Strip { muted, solo: self.mutes.solo() });
-            Screen::Home { title: screen::page_title(page), info, strip, grid, linked }
+            let tempo = self.status.filter(|_| linked && page != SEQ).map(status::info);
+            Screen::Home { title: screen::page_title(page), info, tempo, strip, grid, linked }
         }
     }
 }
@@ -1478,6 +1520,7 @@ impl Profile for Prk4Profile {
         match *event {
             InputEvent::Pressed(ControlId::Nav(Nav::Shift)) => self.set_shift(true),
             InputEvent::Pressed(ControlId::Nav(Nav::Play)) if page == PERFORM => self.on_scene_button(),
+            InputEvent::Pressed(ControlId::Nav(Nav::Play)) => self.on_transport(),
             InputEvent::Released(ControlId::Nav(Nav::Shift)) => self.set_shift(false),
             InputEvent::Pressed(control) => self.on_press(control),
             InputEvent::Released(control) => self.seq.release_elsewhere(control),

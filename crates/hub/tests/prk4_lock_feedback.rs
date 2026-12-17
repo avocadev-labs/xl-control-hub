@@ -131,3 +131,26 @@ fn changing_the_held_set_makes_the_fader_catch_again() {
     fader(&mut p, 0.21);
     assert!(requests(&bridge).is_empty(), "step 5 is locked at 0.8: catch again");
 }
+
+#[test]
+fn locked_white_is_dimmed_on_a_muted_voice() {
+    let (mut p, bridge) = profile();
+    bridge.borrow_mut().push(json!({"type": "mutes", "on": [true, false, false, false]}));
+    p.tick(Instant::now());
+    hold(&mut p, &[4]);
+    assert_eq!(led(&p, TUNE_1), Some(Rgb::WHITE.scaled(0.2)), "locked but muted: dimmed white");
+}
+
+#[test]
+fn several_held_steps_fader_picks_up_the_first_value_then_writes_to_all() {
+    let (mut p, bridge) = profile();
+    hold(&mut p, &[4, 5]);
+    fader(&mut p, 0.2);
+    assert!(requests(&bridge).is_empty(), "0.2 is not the first held step's 0.8");
+    fader(&mut p, 0.79);
+    let writes = requests(&bridge);
+    assert_eq!(writes.len(), 2, "one lock per held step");
+    let steps: Vec<_> = writes.iter().map(|w| w["step"].as_u64()).collect();
+    assert_eq!(steps, vec![Some(5), Some(6)]);
+    assert!(writes.iter().all(|w| w["lock"]["param"] == "level"));
+}

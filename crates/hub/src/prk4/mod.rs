@@ -1350,12 +1350,13 @@ impl Prk4Profile {
         let voice = voice_of_param(target.param()).or_else(|| voice_of(control))?;
         // A held step's locked param is white on SOUND/ENGINE (issue #9); MOD hold is checked first
         // and CONTROL ALL is off while a step is held.
-        if self.lock_target(target.param()).is_some_and(|(v, i)| self.seq.held_has_lock(v, i)) {
-            return Some(Rgb::WHITE);
-        }
-        let colour = VOICE_COLOURS[voice];
-        // A muted voice's column is dimmed.
+        let locked = self.lock_target(target.param()).is_some_and(|(v, i)| self.seq.held_has_lock(v, i));
+        let colour = if locked { Rgb::WHITE } else { VOICE_COLOURS[voice] };
+        // A muted voice's column is dimmed, locked white included.
         let colour = if self.mutes.muted(voice) { colour.scaled(MUTED_DIM) } else { colour };
+        if locked {
+            return Some(colour);
+        }
         match control {
             #[allow(clippy::cast_possible_truncation)]
             ControlId::Encoder { .. } => {

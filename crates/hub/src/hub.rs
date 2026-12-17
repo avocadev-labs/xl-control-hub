@@ -150,6 +150,11 @@ impl<P: PortProvider> Hub<P> {
         self.refresh_oled(now);
     }
 
+    /// Leaves the active profile before quitting (PRK-4: macros and our offsets back to neutral).
+    pub fn leave_profile(&mut self) {
+        self.profiles.leave_active();
+    }
+
     /// Hands the controller back (LEDs off, display released, DAW mode off) and closes the ports.
     pub fn shutdown(&mut self) {
         if self.port.is_some() {

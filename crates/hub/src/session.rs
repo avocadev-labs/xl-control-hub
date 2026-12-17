@@ -137,6 +137,11 @@ impl Session {
     /// afterwards so the host still sees it).
     fn run(mut self, running: &AtomicBool, io: &mut dyn SessionIo) {
         let result = panic::catch_unwind(AssertUnwindSafe(|| self.control_loop(running, io)));
+        // Leave first and flush its link requests: the link thread drains them before it stops.
+        self.hub.leave_profile();
+        if let Some(link) = self.link.as_ref() {
+            poll_link(link, &self.bridge, &mut self.links, io);
+        }
         self.hub.shutdown();
         self.hub.take_status().iter().for_each(|line| io.status(line));
         if let Err(payload) = result {

@@ -8,6 +8,7 @@ use std::time::Instant;
 use avocado_hal::{ControlId, InputEvent, Nav};
 use serde_json::{Value, json};
 use xl_control_hub::Profile;
+use xl_control_hub::ProfileManager;
 use xl_control_hub::prk4::macros::{self, Bank, Dest, Touch};
 use xl_control_hub::prk4::mapping::{PERFORM, SOUND};
 use xl_control_hub::prk4::routes;
@@ -74,11 +75,9 @@ fn macros_on_one_cell_are_summed_and_clamped() {
     pos[1] = 128;
     let sum = bank.contribution(&pos);
     assert_eq!(sum[0][4], 256);
-    let manual = [[0; 8]; 4];
-    let mut manual_up = manual;
+    let mut manual_up = [[0; 8]; 4];
     manual_up[0][4] = 100;
     assert_eq!(macros::totals(&manual_up, &sum)[0][4], 256, "clamped at +1");
-    assert_eq!(macros::manual_of(&macros::totals(&manual, &sum), &manual, &sum), manual);
 }
 
 #[test]
@@ -171,8 +170,12 @@ fn assignments_are_saved_and_exported() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-fn reset_all() -> Value {
-    json!({"type": "offset_reset", "voice": null})
+/// Neutral after M1 at half: every cutoff goes back to 0 cell by cell, never a global reset.
+fn assert_cells_restored(sent: &[Value]) {
+    assert!(!sent.iter().any(|r| r["type"] == "offset_reset"), "no reset: {sent:?}");
+    for v in 1..=4 {
+        assert!(sent.contains(&offset(v, "cut", 0.0)), "{sent:?}");
+    }
 }
 
 /// M1 caught at 0 and pushed to half way (four cutoff offsets sent).
@@ -182,9 +185,9 @@ fn m1_half(profile: &mut Prk4Profile, bridge: &SharedBridge) {
     assert_eq!(bridge.borrow_mut().take_requests().len(), 4);
 }
 
-/// After a neutral reset: PRK-4 told to drop offsets, and M1 must catch at 0 again (no jump).
+/// After neutral: our cells restored, and M1 must catch at 0 again (no jump).
 fn assert_neutral(profile: &mut Prk4Profile, bridge: &SharedBridge) {
-    assert!(bridge.borrow_mut().take_requests().contains(&reset_all()));
+    assert_cells_restored(&bridge.borrow_mut().take_requests());
     profile.handle(PERFORM, &fader(0, 0.6));
     assert!(bridge.borrow_mut().take_requests().is_empty(), "takeover reset: no jump from 0");
     profile.handle(PERFORM, &touch(ControlId::Fader(0)));
@@ -225,7 +228,7 @@ fn reconnect_returns_macros_to_neutral() {
     m1_half(&mut profile, &bridge);
     bridge.borrow_mut().reconnected();
     profile.tick(now);
-    assert!(bridge.borrow_mut().take_requests().contains(&reset_all()));
+    assert_cells_restored(&bridge.borrow_mut().take_requests());
     // Offsets are unknown again until PRK-4 reports them; then M1 must catch at 0.
     let zeros: Vec<Vec<f64>> = vec![vec![0.0; 8]; 4];
     bridge.borrow_mut().push(json!({"type": "offsets", "values": zeros}));
@@ -284,4 +287,77 @@ fn import_applies_nothing_when_a_write_fails() {
     assert!(!dir.join("choice.json").exists(), "choice not applied alone");
     assert!(!dir.join(macros::MACROS_FILE).exists());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn panel_offsets(v1_cut: f64) -> Value {
+    let mut values: Vec<Vec<f64>> = vec![vec![0.0; 8]; 4];
+    values[0][4] = v1_cut; // V1 cut
+    json!({"type": "offsets", "values": values})
+}
+
+#[test]
+fn leaving_keeps_offsets_set_on_the_prk4_panel() {
+    let (mut profile, bridge, now) = known();
+    bridge.borrow_mut().push(panel_offsets(0.5));
+    profile.tick(now);
+    profile.leave();
+    let sent = bridge.borrow_mut().take_requests();
+    assert!(!sent.iter().any(|r| r["type"] == "offset_reset"), "no reset: {sent:?}");
+    assert!(sent.is_empty(), "the panel value is not ours to touch: {sent:?}");
+}
+
+#[test]
+fn leaving_after_a_macro_puts_the_panel_value_back() {
+    let (mut profile, bridge, now) = known();
+    bridge.borrow_mut().push(panel_offsets(0.25));
+    profile.tick(now);
+    m1_half(&mut profile, &bridge);
+    profile.leave();
+    let sent = bridge.borrow_mut().take_requests();
+    assert!(!sent.iter().any(|r| r["type"] == "offset_reset"), "no reset: {sent:?}");
+    assert!(sent.contains(&offset(1, "cut", 0.25)), "{sent:?}");
+    assert!(sent.contains(&offset(2, "cut", 0.0)), "{sent:?}");
+}
+
+#[test]
+fn reloaded_macros_resend_and_cancel_assign() {
+    let dir = temp_dir("reload-resend");
+    let bridge: SharedBridge = Rc::new(RefCell::new(LinkBridge::default()));
+    let mut profile = Prk4Profile::new(Rc::clone(&bridge)).with_store(&dir);
+    let now = Instant::now();
+    profile.tick(now);
+    profile.enter(PERFORM);
+    bridge.borrow_mut().push(json!({"type": "offsets", "values": vec![vec![0.0; 8]; 4]}));
+    profile.tick(now);
+    m1_half(&mut profile, &bridge);
+    // ASSIGN in progress on M1 when the import lands.
+    profile.handle(PERFORM, &press(Nav::Shift));
+    profile.handle(PERFORM, &press(Nav::FunctionA));
+    profile.handle(PERFORM, &release(Nav::Shift));
+    profile.handle(PERFORM, &touch(ControlId::Fader(0)));
+    let mut imported = Bank::default();
+    imported.dests[0].clear();
+    settings::apply(&dir, &settings::Settings { choice: None, macros: Some(imported) }).unwrap();
+    bridge.borrow_mut().reload_macros();
+    profile.tick(now);
+    let sent = bridge.borrow_mut().take_requests();
+    for v in 1..=4 {
+        assert!(sent.contains(&offset(v, "cut", 0.0)), "{sent:?}");
+    }
+    // The cancelled ASSIGN neither edits nor saves the imported bank.
+    profile.handle(PERFORM, &touch(ControlId::Encoder { row: 0, col: 0 }));
+    profile.handle(PERFORM, &release(Nav::FunctionA));
+    assert!(macros::load(&dir).dests[0].is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn quitting_neutralises_the_active_profile() {
+    let (mut profile, bridge, _) = known();
+    m1_half(&mut profile, &bridge);
+    let Some(mut manager) = ProfileManager::new(vec![Box::new(profile)]) else {
+        panic!("one profile");
+    };
+    manager.leave_active();
+    assert_cells_restored(&bridge.borrow_mut().take_requests());
 }

@@ -154,20 +154,6 @@ pub fn totals(manual: &[Offsets; VOICES], contribution: &[[i32; DESTS.len()]; VO
     std::array::from_fn(|v| std::array::from_fn(|p| clamp(i32::from(manual[v][p]) + contribution[v][p])))
 }
 
-/// The manual part after an outside change: `shown` minus the macros where the cell is not
-/// saturated; a saturated cell hides how much is manual, so `manual` keeps its value there.
-pub fn manual_of(
-    shown: &[Offsets; VOICES],
-    manual: &[Offsets; VOICES],
-    contribution: &[[i32; DESTS.len()]; VOICES],
-) -> [Offsets; VOICES] {
-    std::array::from_fn(|v| {
-        std::array::from_fn(|p| {
-            if shown[v][p].abs() >= UNITS { manual[v][p] } else { clamp(i32::from(shown[v][p]) - contribution[v][p]) }
-        })
-    })
-}
-
 /// `units` clamped to -UNITS..=UNITS.
 pub fn clamp(units: i32) -> i16 {
     i16::try_from(units.clamp(-i32::from(UNITS), i32::from(UNITS))).unwrap_or(0)

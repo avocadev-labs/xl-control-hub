@@ -175,6 +175,11 @@ pub struct Prk4Profile {
     macro_pos: [i16; MACROS],
     /// Manual PERFORM offsets (encoders, SHIFT faders); PRK-4 gets these plus the macro sums.
     manual: [Offsets; VOICES],
+    /// Offsets set outside the Hub (PRK-4's own PERFORM panel, another source): kept under ours
+    /// and restored on neutral.
+    base: [Offsets; VOICES],
+    /// Our part of what PRK-4 holds (last sent total minus `base`); neutral undoes only this.
+    ours: [Offsets; VOICES],
     assign: Option<Assign>,
 }
 
@@ -218,6 +223,8 @@ impl Prk4Profile {
             store: None,
             macro_pos: [0; MACROS],
             manual: [Offsets::default(); VOICES],
+            base: [Offsets::default(); VOICES],
+            ours: [Offsets::default(); VOICES],
             assign: None,
         }
     }
@@ -268,7 +275,7 @@ impl Prk4Profile {
                 let request = &frame["request"];
                 if request["type"] == "offset_reset" && request["voice"].is_null() {
                     if (0..VOICES).fold(false, |any, v| self.offsets.refused(v) | any) {
-                        self.offsets_moved();
+                        self.offsets_reverted();
                     }
                     return;
                 }
@@ -282,7 +289,7 @@ impl Prk4Profile {
                         self.routes.refused(v);
                     }
                     Some("step" | "track") => self.seq.refused(v),
-                    Some("offset" | "offset_reset") if self.offsets.refused(v) => self.offsets_moved(),
+                    Some("offset" | "offset_reset") if self.offsets.refused(v) => self.offsets_reverted(),
                     _ => {}
                 }
             }
@@ -629,7 +636,33 @@ impl Prk4Profile {
     /// away from the new value must catch it again.
     fn offsets_moved(&mut self) {
         let shown = self.offsets.shown();
-        self.manual = macros::manual_of(&shown, &self.manual, &self.bank.contribution(&self.macro_pos));
+        // Whatever differs from our part came from outside; `manual` changes only by our input.
+        self.base = std::array::from_fn(|v| {
+            std::array::from_fn(|p| macros::clamp(i32::from(shown[v][p]) - i32::from(self.ours[v][p])))
+        });
+        self.catch_offset_faders();
+    }
+
+    /// PRK-4 refused or never confirmed our values: what it holds beyond the outside base is our
+    /// part again, and the manual part follows, so neutral and the next nudge start from there.
+    fn offsets_reverted(&mut self) {
+        let shown = self.offsets.shown();
+        let contribution = self.bank.contribution(&self.macro_pos);
+        for v in 0..VOICES {
+            for p in 0..routes::DESTS.len() {
+                let ours = shown[v][p] - self.base[v][p];
+                if ours != self.ours[v][p] {
+                    self.ours[v][p] = ours;
+                    self.manual[v][p] = macros::clamp(i32::from(ours) - contribution[v][p]);
+                }
+            }
+        }
+        self.catch_offset_faders();
+    }
+
+    /// PERFORM offset faders away from the shown value must catch it again.
+    fn catch_offset_faders(&mut self) {
+        let shown = self.offsets.shown();
         for (col, takeover) in self.faders.iter_mut().enumerate() {
             let fader = u8::try_from(col).ok().map(ControlId::Fader);
             if let Some((voice, PerformControl::Offset(param))) = fader.and_then(|f| perform::control(f, self.shift)) {
@@ -664,18 +697,33 @@ impl Prk4Profile {
                 if !caught {
                     return;
                 }
-                macros::clamp(i32::from(perform::from_fader(pos)) - macro_part)
+                let base = i32::from(self.base[voice][param]);
+                macros::clamp(i32::from(perform::from_fader(pos)) - base - macro_part)
             }
             _ => return,
         };
-        let total = macros::clamp(i32::from(self.manual[voice][param]) + macro_part);
+        let total = self.want()[voice][param];
         self.say_offset(voice, param, total);
         self.send_offsets(now);
     }
 
-    /// Sends every cell whose total (manual + macros) differs from what PRK-4 shows.
+    /// Totals PRK-4 should hold: outside offsets plus manual plus macro sums, clamped.
+    fn want(&self) -> [Offsets; VOICES] {
+        let contribution = self.bank.contribution(&self.macro_pos);
+        let ours: [[i32; routes::DESTS.len()]; VOICES] =
+            std::array::from_fn(|v| std::array::from_fn(|p| i32::from(self.manual[v][p]) + contribution[v][p]));
+        macros::totals(&self.base, &ours)
+    }
+
+    /// Records our part of `want` (what neutral must undo).
+    fn note_ours(&mut self, want: &[Offsets; VOICES]) {
+        self.ours = std::array::from_fn(|v| std::array::from_fn(|p| want[v][p] - self.base[v][p]));
+    }
+
+    /// Sends every cell whose total (outside + manual + macros) differs from what PRK-4 shows.
     fn send_offsets(&mut self, now: Instant) {
-        let want = macros::totals(&self.manual, &self.bank.contribution(&self.macro_pos));
+        let want = self.want();
+        self.note_ours(&want);
         let shown = self.offsets.shown();
         let mut bridge = self.bridge.borrow_mut();
         for v in 0..VOICES {
@@ -708,20 +756,29 @@ impl Prk4Profile {
         self.send_offsets(now);
     }
 
-    /// Macros and manual offsets back to neutral (preset change, reconnect, profile leave): PRK-4
-    /// is told to drop its offsets when any were ours, and the PERFORM faders must catch again.
+    /// Macros and manual offsets back to neutral (preset change, reconnect, profile leave, quit):
+    /// each cell we moved goes back to its outside value with a per-cell `offset` (never a global
+    /// reset, which would also drop offsets set on PRK-4's panel); the PERFORM faders catch again.
     fn neutral_macros(&mut self) {
-        let ours = self.macro_pos.iter().any(|&p| p != 0) || self.manual.iter().flatten().any(|&u| u != 0);
         self.macro_pos = [0; MACROS];
         self.manual = [Offsets::default(); VOICES];
         self.faders.iter_mut().for_each(Takeover::reset);
-        if !ours {
-            return;
+        let mut target = self.offsets.shown();
+        {
+            let mut bridge = self.bridge.borrow_mut();
+            for v in 0..VOICES {
+                for p in 0..routes::DESTS.len() {
+                    if self.ours[v][p] != 0 {
+                        target[v][p] = self.base[v][p];
+                        bridge.requests.push(perform::request(v, p, self.base[v][p]));
+                    }
+                }
+            }
         }
+        self.ours = [Offsets::default(); VOICES];
         if let (true, Some(now)) = (self.offsets.known(), self.now) {
-            self.offsets.go([Offsets::default(); VOICES], now);
+            self.offsets.go(target, now);
         }
-        self.bridge.borrow_mut().requests.push(perform::reset_request(None));
     }
 
     fn show_macro(&mut self, m: usize) {
@@ -746,10 +803,10 @@ impl Prk4Profile {
             PerformControl::ResetAll => (None, "RESET ALL".to_owned()),
             PerformControl::Offset(_) | PerformControl::HoldFx => return,
         };
-        for (k, row) in self.manual.iter_mut().enumerate() {
-            if target.is_none_or(|v| v == k) {
-                *row = Offsets::default();
-            }
+        // RESET drops every offset of the voice in PRK-4, outside ones included.
+        for k in (0..VOICES).filter(|&k| target.is_none_or(|v| v == k)) {
+            self.manual[k] = Offsets::default();
+            self.base[k] = Offsets::default();
         }
         if target.is_none() {
             // SHIFT RESET also returns the macros to neutral; their faders must catch again.
@@ -757,11 +814,24 @@ impl Prk4Profile {
             self.faders.iter_mut().for_each(Takeover::reset);
         }
         self.say(text);
-        let want = macros::totals(&self.manual, &self.bank.contribution(&self.macro_pos));
+        let want = self.want();
         if target.is_some_and(|v| want[v].iter().any(|&u| u != 0)) {
             self.send_offsets(now);
-        } else if self.offsets.go(want, now) {
-            self.bridge.borrow_mut().requests.push(perform::reset_request(target));
+        } else {
+            self.note_ours(&want);
+            if self.offsets.go(want, now) {
+                self.bridge.borrow_mut().requests.push(perform::reset_request(target));
+            }
+        }
+    }
+
+    /// Imported bank: an ASSIGN in progress is dropped (it would save over the import), and the
+    /// totals at the current macro positions are sent again.
+    fn reload_bank(&mut self, dir: PathBuf, now: Instant) {
+        self.assign = None;
+        self.bank = macros::load(&dir);
+        if self.offsets.known() {
+            self.send_offsets(now);
         }
     }
 
@@ -1240,7 +1310,7 @@ impl Profile for Prk4Profile {
         if std::mem::take(&mut self.bridge.borrow_mut().reload_macros)
             && let Some(dir) = &self.store
         {
-            self.bank = macros::load(dir);
+            self.reload_bank(dir.clone(), now);
         }
         if std::mem::take(&mut self.bridge.borrow_mut().reconnected) {
             self.mutes = MuteState::default();
@@ -1258,7 +1328,7 @@ impl Profile for Prk4Profile {
         self.mutes.expire(now);
         self.routes.expire(now);
         if self.offsets.expire(now) {
-            self.offsets_moved();
+            self.offsets_reverted();
         }
         self.seq.expire(now);
         if self.touched_at.is_some_and(|at| now.duration_since(at) >= TOUCH_STALE) {

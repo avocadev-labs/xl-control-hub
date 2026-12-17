@@ -9,7 +9,7 @@ use avocado_hal::{ControlId, InputEvent, Nav};
 use serde_json::json;
 use xl_control_hub::Profile;
 use xl_control_hub::prk4::control_all::{ControlAll, Press, percent};
-use xl_control_hub::prk4::mapping::{SEQ, SOUND, Target, target};
+use xl_control_hub::prk4::mapping::{MIXER, SEQ, SOUND, Target, target};
 use xl_control_hub::prk4::{LinkBridge, Prk4Profile, SharedBridge};
 
 const ALL: ControlId = ControlId::Nav(Nav::FunctionB);
@@ -139,4 +139,115 @@ fn off_on_seq_and_under_mod_hold() {
     p.handle(SOUND, &InputEvent::Pressed(SOLO));
     p.handle(SOUND, &turned(DECAY_2, 8));
     assert!(sets(&bridge).is_empty(), "MOD hold wins");
+}
+
+fn latch(p: &mut Prk4Profile, page: usize) {
+    for _ in 0..2 {
+        p.handle(page, &InputEvent::Pressed(ALL));
+        p.handle(page, &InputEvent::Released(ALL));
+    }
+}
+
+fn relist(bridge: &SharedBridge, p: &mut Prk4Profile, now: Instant, decay: [f64; 4]) {
+    let params: Vec<_> =
+        (0..4).map(|v| json!({"id": format!("decay_{}", v + 1), "value": decay[v], "steps": null})).collect();
+    bridge.borrow_mut().push(json!({"type": "params", "params": params}));
+    p.tick(now);
+}
+
+fn close(got: &[f64], want: &[f64]) -> bool {
+    got.len() == want.len() && got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-6)
+}
+
+#[test]
+fn preset_load_resets_control_all() {
+    let (mut p, bridge, now) = profile();
+    latch(&mut p, SOUND);
+    p.handle(SOUND, &turned(DECAY_2, 32));
+    assert_eq!(decays(&sets(&bridge)).len(), 4);
+    bridge.borrow_mut().push(json!({"type": "preset"}));
+    relist(&bridge, &mut p, now + Duration::from_millis(10), [0.2; 4]);
+    p.handle(SOUND, &turned(DECAY_2, 16));
+    let got = sets(&bridge);
+    assert_eq!(got.len(), 1, "preset unlatched: {got:?}");
+    assert!(close(&decays(&got), &[0.325]), "{got:?}");
+}
+
+#[test]
+fn outside_change_during_gesture_rebases_without_jump() {
+    let (mut p, bridge, now) = profile();
+    p.handle(SOUND, &InputEvent::Pressed(ALL));
+    p.handle(SOUND, &turned(DECAY_2, 16));
+    assert!(close(&decays(&sets(&bridge)), &[0.225, 0.625, 1.0, 1.0]));
+    // PRK-4 mouse moves V1 and V3 meanwhile.
+    relist(&bridge, &mut p, now + Duration::from_millis(10), [0.0, 0.625, 0.3, 1.0]);
+    p.handle(SOUND, &turned(DECAY_2, 16));
+    let got = decays(&sets(&bridge));
+    assert!(close(&got, &[0.125, 0.75, 0.425]), "V4 stays pinned; from the outside values: {got:?}");
+}
+
+#[test]
+fn pure_moved_has_no_dead_zone() {
+    let mut all = ControlAll::default();
+    let start = [Some(0.2), Some(0.6), None, None];
+    let (_, moved) = all.apply("decay", start, 5.0);
+    assert!((moved - 0.8).abs() < 1e-9, "held at 1 - min(starts): {moved}");
+    let (out, _) = all.apply("decay", [Some(1.0), Some(1.0), None, None], -0.1);
+    assert!((out[0].unwrap_or(0.0) - 0.9).abs() < 1e-9 && out[1] == Some(1.0), "first step down moves: {out:?}");
+    let (_, moved) = all.apply("decay", out, -5.0);
+    assert!((moved + 0.6).abs() < 1e-9, "held at -max(starts): {moved}");
+}
+
+#[test]
+fn fader_from_pinned_voice_has_no_double_jump() {
+    let (mut p, bridge, now) = profile();
+    let find = |kind: fn(u8) -> ControlId| {
+        (0..16u8).map(kind).find(|&c| matches!(target(MIXER, c, false), Some(Target::Knob(id)) if id == "send_2"))
+    };
+    let fader = find(ControlId::Fader).expect("MIXER has a V2 SEND fader");
+    let knob = find(|i| ControlId::Encoder { row: i / 8, col: i % 8 }).expect("MIXER has a V2 SEND encoder");
+    let start = [0.5, 0.9, 0.5, 0.5];
+    let sends = (0..4).map(|v| json!({"id": format!("send_{}", v + 1), "value": start[v], "steps": null}));
+    bridge.borrow_mut().push(json!({"type": "params", "params": sends.collect::<Vec<_>>()}));
+    p.tick(now);
+    p.enter(MIXER);
+    p.handle(MIXER, &InputEvent::Pressed(ALL));
+    // V2 (0.9) pins at 1.0 with a shadow of 1.15.
+    p.handle(MIXER, &turned(knob, 32));
+    sets(&bridge);
+    p.handle(MIXER, &InputEvent::Absolute { id: fader, value: 1.0, raw: 127 });
+    p.handle(MIXER, &InputEvent::Absolute { id: fader, value: 0.95, raw: 121 });
+    let first: Vec<_> = sets(&bridge).into_iter().map(|(_, v)| v).collect();
+    p.handle(MIXER, &InputEvent::Absolute { id: fader, value: 0.9, raw: 114 });
+    let second: Vec<_> = sets(&bridge).into_iter().map(|(_, v)| v).collect();
+    assert!(close(&first, &[0.55, 0.95, 0.55, 0.55]), "V2 follows the fader at once: {first:?}");
+    assert!(close(&second, &[0.5, 0.9, 0.5, 0.5]), "one step, no second jump: {second:?}");
+}
+
+#[test]
+fn latched_press_off_voice_pages_unlatches() {
+    let (mut p, bridge, _) = profile();
+    latch(&mut p, SOUND);
+    p.enter(SEQ);
+    p.handle(SEQ, &InputEvent::Pressed(ALL));
+    assert_eq!(p.screen(SEQ).lines(), vec!["CONTROL ALL OFF"]);
+    p.handle(SEQ, &InputEvent::Released(ALL));
+    p.enter(SOUND);
+    p.handle(SOUND, &turned(DECAY_2, 8));
+    assert_eq!(sets(&bridge).len(), 1);
+}
+
+#[test]
+fn reconnect_resets_snapshot() {
+    let (mut p, bridge, now) = profile();
+    p.handle(SOUND, &InputEvent::Pressed(ALL));
+    p.handle(SOUND, &turned(DECAY_2, 8));
+    p.handle(SOUND, &InputEvent::Released(ALL));
+    sets(&bridge);
+    bridge.borrow_mut().reconnected();
+    p.tick(now + Duration::from_millis(10));
+    p.handle(SOUND, &InputEvent::Pressed(SHIFT));
+    p.handle(SOUND, &InputEvent::Pressed(ALL));
+    assert!(sets(&bridge).is_empty());
+    assert_eq!(p.screen(SOUND).lines(), vec!["NOTHING TO RESTORE"]);
 }

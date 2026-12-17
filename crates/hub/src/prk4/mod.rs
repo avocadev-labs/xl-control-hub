@@ -249,6 +249,9 @@ impl Prk4Profile {
                 // PRK-4 sends no `changed` for a preset load, so pending sets must not mask its values.
                 self.pending.clear();
                 self.bridge.borrow_mut().relist = true;
+                // New values: shadows from the old preset would jump them.
+                self.all.reset();
+                self.all_screen = None;
             }
             _ => {}
         }
@@ -724,7 +727,12 @@ impl Prk4Profile {
                 if self.shift {
                     self.restore_all();
                 } else if !matches!(self.page, SOUND | ENGINE | MIXER | MOD) {
-                    self.say("VOICE PAGES ONLY".to_owned());
+                    if self.all.unlatch() {
+                        self.all_screen = None;
+                        self.say("CONTROL ALL OFF".to_owned());
+                    } else {
+                        self.say("VOICE PAGES ONLY".to_owned());
+                    }
                 } else {
                     let (text, until) = match self.all.press(now) {
                         Press::Hold => ("CONTROL ALL", None),
@@ -757,6 +765,8 @@ impl Prk4Profile {
         if !applies || voice_of_param(id).is_none() || self.params.get(id).is_some_and(|p| p.steps.is_some()) {
             return false;
         }
+        let ids: [String; VOICES] = std::array::from_fn(|v| format!("{base}_{}", v + 1));
+        let voices = std::array::from_fn(|v| self.param_name(&ids[v]).and(self.value(&ids[v])));
         let delta = match *event {
             InputEvent::Relative { delta, .. } => f64::from(delta) * ENCODER_STEP,
             InputEvent::Absolute { id: ControlId::Fader(col), value, .. } => {
@@ -764,13 +774,15 @@ impl Prk4Profile {
                 if !caught {
                     return true;
                 }
-                f64::from(value) - current
+                // From the touched voice's shadow, not its clamped value: a pinned voice must not
+                // add the clamp gap to the next move.
+                self.all.sync(base, voices);
+                let touched = voice_of_param(id).and_then(|v| self.all.shadow(base, v)).unwrap_or(current);
+                f64::from(value) - touched
             }
             _ => return false,
         };
-        let ids: [String; VOICES] = std::array::from_fn(|v| format!("{base}_{}", v + 1));
-        let current = std::array::from_fn(|v| self.param_name(&ids[v]).and(self.value(&ids[v])));
-        let (values, moved) = self.all.apply(base, current, delta);
+        let (values, moved) = self.all.apply(base, voices, delta);
         for (k, value) in values.iter().enumerate() {
             if let Some(value) = *value {
                 self.set(&ids[k], value);

@@ -184,7 +184,9 @@
     1 s timeout. On a slower link an expired send is remembered per cell (last `LATE_SENDS`, for
     `PRK4_LATE_REPORT`, cleared on reconnect, preset and leave): a later report matching one is our
     send confirmed late, so `ours` and manual follow it and `base` stays; a report matching nothing
-    is still an outside change (#13, voice and global rows alike). Pinned by
+    is still an outside change (#13, voice and global rows alike) (a match drops that send and older ones, keeping newer sends).
+    Built-in ambiguity: an outside change within `PRK4_LATE_REPORT` that exactly equals a remembered
+    send is read as ours; the `LATE_SENDS` cap and the 5 s window limit how often that can happen. Pinned by
     `report_before_our_latest_send_keeps_neutral_exact`,
     `late_report_after_expiry_keeps_neutral_exact` and `outside_change_after_expiry_stays_outside`
     (tests/prk4_macros.rs).

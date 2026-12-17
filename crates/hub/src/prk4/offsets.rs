@@ -74,8 +74,9 @@ impl OffsetState {
                     }
                 } else if value != self.shown[v][p] {
                     self.shown[v][p] = value;
-                    if self.late[v][p].iter().flatten().any(|&(sent, _)| sent == value) {
-                        self.late[v][p] = LateSends::default();
+                    if let Some(at) = self.late[v][p].iter().position(|s| s.is_some_and(|(sent, _)| sent == value)) {
+                        // Ours and older sends are settled; newer ones may still be confirmed.
+                        self.late[v][p][..=at].fill(None);
                         out.late.get_or_insert([[false; DESTS.len()]; ROWS])[v][p] = true;
                     } else {
                         out.moved = true;

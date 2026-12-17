@@ -60,6 +60,7 @@ pub struct LinkBridge {
     requests: Vec<Value>,
     relist: bool,
     reconnected: bool,
+    reload_macros: bool,
 }
 
 /// The bridge shared by the runner and the profile (both on the controller thread).
@@ -97,6 +98,12 @@ impl LinkBridge {
     pub fn reconnected(&mut self) {
         self.reconnected = true;
         self.incoming.clear();
+    }
+
+    /// The macro file changed on disk (settings import): the profile reloads it at its next tick,
+    /// so a later ASSIGN saves the imported bank, not the stale one in memory.
+    pub fn reload_macros(&mut self) {
+        self.reload_macros = true;
     }
 
     fn queue_set(&mut self, id: &str, value: f64) {
@@ -287,6 +294,7 @@ impl Prk4Profile {
                 // New values: shadows from the old preset would jump them.
                 self.all.reset();
                 self.all_screen = None;
+                self.neutral_macros();
             }
             _ => {}
         }
@@ -621,7 +629,7 @@ impl Prk4Profile {
     /// away from the new value must catch it again.
     fn offsets_moved(&mut self) {
         let shown = self.offsets.shown();
-        self.manual = macros::manual_of(&shown, &self.bank.contribution(&self.macro_pos));
+        self.manual = macros::manual_of(&shown, &self.manual, &self.bank.contribution(&self.macro_pos));
         for (col, takeover) in self.faders.iter_mut().enumerate() {
             let fader = u8::try_from(col).ok().map(ControlId::Fader);
             if let Some((voice, PerformControl::Offset(param))) = fader.and_then(|f| perform::control(f, self.shift)) {
@@ -644,8 +652,11 @@ impl Prk4Profile {
             return;
         };
         let current = self.offsets.shown()[voice][param];
-        let total = match *event {
-            InputEvent::Relative { delta, .. } => perform::relative(current, delta),
+        let macro_part = self.bank.contribution(&self.macro_pos)[voice][param];
+        // `manual` changes only by our own input: re-deriving it from a clamped total would lose
+        // the part hidden by saturation, so neutral would no longer restore the sound.
+        self.manual[voice][param] = match *event {
+            InputEvent::Relative { delta, .. } => perform::relative(self.manual[voice][param], delta),
             InputEvent::Absolute { id: ControlId::Fader(col), value, .. } => {
                 let pos = f64::from(value);
                 let caught =
@@ -653,12 +664,11 @@ impl Prk4Profile {
                 if !caught {
                     return;
                 }
-                perform::from_fader(pos)
+                macros::clamp(i32::from(perform::from_fader(pos)) - macro_part)
             }
             _ => return,
         };
-        let macro_part = self.bank.contribution(&self.macro_pos)[voice][param];
-        self.manual[voice][param] = macros::clamp(i32::from(total) - macro_part);
+        let total = macros::clamp(i32::from(self.manual[voice][param]) + macro_part);
         self.say_offset(voice, param, total);
         self.send_offsets(now);
     }
@@ -696,6 +706,22 @@ impl Prk4Profile {
         self.macro_pos[m] = units;
         self.show_macro(m);
         self.send_offsets(now);
+    }
+
+    /// Macros and manual offsets back to neutral (preset change, reconnect, profile leave): PRK-4
+    /// is told to drop its offsets when any were ours, and the PERFORM faders must catch again.
+    fn neutral_macros(&mut self) {
+        let ours = self.macro_pos.iter().any(|&p| p != 0) || self.manual.iter().flatten().any(|&u| u != 0);
+        self.macro_pos = [0; MACROS];
+        self.manual = [Offsets::default(); VOICES];
+        self.faders.iter_mut().for_each(Takeover::reset);
+        if !ours {
+            return;
+        }
+        if let (true, Some(now)) = (self.offsets.known(), self.now) {
+            self.offsets.go([Offsets::default(); VOICES], now);
+        }
+        self.bridge.borrow_mut().requests.push(perform::reset_request(None));
     }
 
     fn show_macro(&mut self, m: usize) {
@@ -1201,17 +1227,26 @@ impl Profile for Prk4Profile {
         self.banner_until = self.now.map(|now| now + PAGE_BANNER_HOLD);
     }
 
+    fn leave(&mut self) {
+        self.neutral_macros();
+    }
+
     fn tick(&mut self, now: Instant) {
         let first = self.now.is_none();
         self.now = Some(now);
         if first {
             self.banner_until = Some(now + PAGE_BANNER_HOLD);
         }
+        if std::mem::take(&mut self.bridge.borrow_mut().reload_macros)
+            && let Some(dir) = &self.store
+        {
+            self.bank = macros::load(dir);
+        }
         if std::mem::take(&mut self.bridge.borrow_mut().reconnected) {
             self.mutes = MuteState::default();
             self.routes = Reported::default();
+            self.neutral_macros();
             self.offsets = OffsetState::default();
-            self.manual = [Offsets::default(); VOICES];
             self.seq = SeqPage::default();
             self.labels = Labels::default();
             self.all.reset();

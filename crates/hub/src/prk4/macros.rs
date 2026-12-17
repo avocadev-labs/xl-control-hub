@@ -39,31 +39,35 @@ pub struct Bank {
     pub dests: [Vec<Dest>; MACROS],
 }
 
-fn d(voice: usize, name: &str, depth: f64) -> Dest {
+/// One default destination: voice (0-based), [`DESTS`] name, depth -1..1.
+pub type DefaultDest = (usize, &'static str, f64);
+
+const fn all(name: &'static str, depth: f64) -> [DefaultDest; VOICES] {
+    [(0, name, depth), (1, name, depth), (2, name, depth), (3, name, depth)]
+}
+
+/// The approved defaults (V1 KICK, V2 TOM, V3 SNARE, V4 HAT); a test checks every name is in [`DESTS`].
+pub const DEFAULTS: [[DefaultDest; MAX_DESTS]; MACROS] = [
+    all("cut", 0.5),
+    all("decay", 0.5),
+    all("tune", 0.3),
+    [(0, "drive", 0.6), (1, "drive", 0.6), (2, "p1", 0.5), (3, "p1", 0.5)],
+    all("send", 0.7),
+    [(0, "p1", 0.5), (0, "p2", 0.5), (0, "decay", 0.4), (0, "drive", 0.5)],
+    [(2, "p1", 0.5), (2, "decay", -0.4), (3, "decay", 0.6), (3, "cut", 0.4)],
+];
+
+fn d(&(voice, name, depth): &DefaultDest) -> Dest {
+    // Never falls back for the shipped DEFAULTS (tested).
     let param = DESTS.iter().position(|p| *p == name).unwrap_or(0);
     #[allow(clippy::cast_possible_truncation)]
     let depth = (depth * f64::from(UNITS)).round() as i16;
     Dest { voice, param, depth }
 }
 
-fn all(name: &str, depth: f64) -> Vec<Dest> {
-    (0..VOICES).map(|v| d(v, name, depth)).collect()
-}
-
 impl Default for Bank {
-    /// The approved defaults (V1 KICK, V2 TOM, V3 SNARE, V4 HAT).
     fn default() -> Self {
-        Self {
-            dests: [
-                all("cut", 0.5),
-                all("decay", 0.5),
-                all("tune", 0.3),
-                vec![d(0, "drive", 0.6), d(1, "drive", 0.6), d(2, "p1", 0.5), d(3, "p1", 0.5)],
-                all("send", 0.7),
-                vec![d(0, "p1", 0.5), d(0, "p2", 0.5), d(0, "decay", 0.4), d(0, "drive", 0.5)],
-                vec![d(2, "p1", 0.5), d(2, "decay", -0.4), d(3, "decay", 0.6), d(3, "cut", 0.4)],
-            ],
-        }
+        Self { dests: DEFAULTS.map(|list| list.iter().map(d).collect()) }
     }
 }
 
@@ -150,9 +154,18 @@ pub fn totals(manual: &[Offsets; VOICES], contribution: &[[i32; DESTS.len()]; VO
     std::array::from_fn(|v| std::array::from_fn(|p| clamp(i32::from(manual[v][p]) + contribution[v][p])))
 }
 
-/// The manual part of `shown` once macros are taken out (after an outside change).
-pub fn manual_of(shown: &[Offsets; VOICES], contribution: &[[i32; DESTS.len()]; VOICES]) -> [Offsets; VOICES] {
-    std::array::from_fn(|v| std::array::from_fn(|p| clamp(i32::from(shown[v][p]) - contribution[v][p])))
+/// The manual part after an outside change: `shown` minus the macros where the cell is not
+/// saturated; a saturated cell hides how much is manual, so `manual` keeps its value there.
+pub fn manual_of(
+    shown: &[Offsets; VOICES],
+    manual: &[Offsets; VOICES],
+    contribution: &[[i32; DESTS.len()]; VOICES],
+) -> [Offsets; VOICES] {
+    std::array::from_fn(|v| {
+        std::array::from_fn(|p| {
+            if shown[v][p].abs() >= UNITS { manual[v][p] } else { clamp(i32::from(shown[v][p]) - contribution[v][p]) }
+        })
+    })
 }
 
 /// `units` clamped to -UNITS..=UNITS.

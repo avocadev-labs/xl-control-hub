@@ -11,6 +11,7 @@ use serde::de::{self, Deserializer, MapAccess, Visitor};
 use serde_json::{Map, Value, json};
 
 use crate::choice::{self, Target};
+use crate::config::CHOICE_FILE;
 use crate::prk4::macros::{self, Bank};
 
 /// Value of the `format` key, so an unrelated JSON file is refused.
@@ -122,7 +123,7 @@ pub fn changes(old: &Settings, new: &Settings) -> Vec<String> {
         lines.push(format!("instrument: {} -> {}", arg(&old.choice), arg(&new.choice)));
     }
     if new.macros.is_some() && new.macros != old.macros {
-        lines.push("PRK-4 macro assignments replaced (used from the next Hub start)".to_owned());
+        lines.push("PRK-4 macro assignments replaced".to_owned());
     }
     lines
 }
@@ -153,9 +154,29 @@ pub fn write_file(path: &Path, settings: &Settings) -> Result<(), String> {
     })
 }
 
-/// Applies imported settings to `dir`: `choice.json` is written atomically (`choice::save`), so a
-/// running Hub picks it up through its `ChoiceWatcher` within a second.
+/// Applies imported settings to `dir` all or nothing: every file is written to a pid-suffixed tmp
+/// file first and only renamed into place once all writes succeeded, so a failed write applies
+/// nothing. A running Hub picks `choice.json` up through its `ChoiceWatcher`; the macros need
+/// [`crate::prk4::LinkBridge::reload_macros`].
 pub fn apply(dir: &Path, settings: &Settings) -> Result<(), String> {
-    choice::save(dir, settings.choice.as_ref())?;
-    settings.macros.as_ref().map_or(Ok(()), |bank| macros::save(dir, bank))
+    let mut files = vec![(CHOICE_FILE, choice::serialize(settings.choice.as_ref()))];
+    if let Some(bank) = &settings.macros {
+        files.push((macros::MACROS_FILE, bank.to_json().to_string()));
+    }
+    let staged: Vec<_> = files
+        .iter()
+        .map(|(name, _)| {
+            let path = dir.join(name);
+            (path.with_extension(format!("json.{}.tmp", std::process::id())), path)
+        })
+        .collect();
+    let written = std::fs::create_dir_all(dir)
+        .and_then(|()| staged.iter().zip(&files).try_for_each(|((tmp, _), (_, text))| std::fs::write(tmp, text)));
+    if let Err(e) = written {
+        staged.iter().for_each(|(tmp, _)| {
+            let _ = std::fs::remove_file(tmp);
+        });
+        return Err(format!("{}: {e}", dir.display()));
+    }
+    staged.iter().try_for_each(|(tmp, path)| std::fs::rename(tmp, path)).map_err(|e| format!("{}: {e}", dir.display()))
 }

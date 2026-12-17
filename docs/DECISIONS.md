@@ -156,8 +156,12 @@
     (voice, param) and no multi-destination request, so the Hub keeps manual offsets and macro fader
     positions apart and sends clamp(manual + Σ position × depth) for each cell that changed; PRK-4
     adds it as a temporary offset (never a stored sound value), so a macro back at the bottom gives
-    the original sound. An outside offset change re-derives the manual part. Faders 1-7 are M1-M7,
+    the original sound. The manual part changes only by our own input (manual ± delta); an outside
+    offset change re-derives it (shown − macros) only where the cell is not saturated, since a clamped
+    total hides how much was manual. A preset change, a reconnect and leaving the profile put macros
+    and manual back to neutral (offset reset sent when any were ours; faders catch again). Faders 1-7 are M1-M7,
     the old TUNE/DECAY offsets moved to SHIFT + fader. Assignments (max 4 per macro, params from
     `DESTS` only) live in `prk4_macros.json` and the settings export (optional key `prk4_macros`,
-    schema stays 1; an import takes effect at the next Hub start); never in PRK-4 presets. M5's BBD
+    schema stays 1; an import writes both files to tmp first and renames only if all writes worked, then
+    the running profile reloads the bank); never in PRK-4 presets. M5's BBD
     part waits for H18 (no BBD offset in the link).

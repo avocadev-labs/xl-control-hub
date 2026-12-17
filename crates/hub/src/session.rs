@@ -33,6 +33,8 @@ pub enum Command {
     Pick(Option<Target>),
     /// Forget the remembered choice (delete `choice.json`) and go back to automatic.
     RestoreDefaults,
+    /// The macro file was replaced (settings import): PRK-4 reloads it.
+    ReloadMacros,
 }
 
 /// How a session talks to its host (stdout for the CLI, the window for the app).
@@ -205,6 +207,7 @@ impl Session {
                 }
                 Err(e) => io.error(&format!("cannot restore defaults: {e}")),
             },
+            Command::ReloadMacros => self.bridge.borrow_mut().reload_macros(),
         }
     }
 

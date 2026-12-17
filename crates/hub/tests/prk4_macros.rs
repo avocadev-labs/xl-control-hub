@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use xl_control_hub::Profile;
 use xl_control_hub::prk4::macros::{self, Bank, Dest, Touch};
 use xl_control_hub::prk4::mapping::{PERFORM, SOUND};
+use xl_control_hub::prk4::routes;
 use xl_control_hub::prk4::{LinkBridge, Prk4Profile, SharedBridge};
 use xl_control_hub::settings;
 
@@ -77,7 +78,7 @@ fn macros_on_one_cell_are_summed_and_clamped() {
     let mut manual_up = manual;
     manual_up[0][4] = 100;
     assert_eq!(macros::totals(&manual_up, &sum)[0][4], 256, "clamped at +1");
-    assert_eq!(macros::manual_of(&macros::totals(&manual, &sum), &sum), manual);
+    assert_eq!(macros::manual_of(&macros::totals(&manual, &sum), &manual, &sum), manual);
 }
 
 #[test]
@@ -167,5 +168,120 @@ fn assignments_are_saved_and_exported() {
     let current = settings::current(&dir);
     let text = settings::to_json(&current);
     assert_eq!(settings::parse(&text), Ok(current));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn reset_all() -> Value {
+    json!({"type": "offset_reset", "voice": null})
+}
+
+/// M1 caught at 0 and pushed to half way (four cutoff offsets sent).
+fn m1_half(profile: &mut Prk4Profile, bridge: &SharedBridge) {
+    profile.handle(PERFORM, &fader(0, 0.0));
+    profile.handle(PERFORM, &fader(0, 0.5));
+    assert_eq!(bridge.borrow_mut().take_requests().len(), 4);
+}
+
+/// After a neutral reset: PRK-4 told to drop offsets, and M1 must catch at 0 again (no jump).
+fn assert_neutral(profile: &mut Prk4Profile, bridge: &SharedBridge) {
+    assert!(bridge.borrow_mut().take_requests().contains(&reset_all()));
+    profile.handle(PERFORM, &fader(0, 0.6));
+    assert!(bridge.borrow_mut().take_requests().is_empty(), "takeover reset: no jump from 0");
+    profile.handle(PERFORM, &touch(ControlId::Fader(0)));
+    assert_eq!(profile.screen(PERFORM).lines()[2], "0%");
+}
+
+#[test]
+fn neutral_restores_exactly_after_a_saturated_nudge() {
+    let (mut profile, bridge, _) = known();
+    // M4 (+0.6) and M6 (+0.5) both on V1 KICK drive: 1.1 clamps at +1.
+    for col in [3, 5] {
+        profile.handle(PERFORM, &fader(col, 0.0));
+        profile.handle(PERFORM, &fader(col, 1.0));
+    }
+    let v1_drive = ControlId::Encoder { row: 1, col: 0 };
+    profile.handle(PERFORM, &InputEvent::Relative { id: v1_drive, delta: 1 });
+    profile.handle(PERFORM, &InputEvent::Relative { id: v1_drive, delta: -1 });
+    bridge.borrow_mut().take_requests();
+    profile.handle(PERFORM, &fader(3, 0.0));
+    profile.handle(PERFORM, &fader(5, 0.0));
+    let sent = bridge.borrow_mut().take_requests();
+    let last = sent.iter().rev().find(|r| r["voice"] == 1 && r["param"] == "drive");
+    assert_eq!(last, Some(&offset(1, "drive", 0.0)));
+}
+
+#[test]
+fn preset_change_returns_macros_to_neutral() {
+    let (mut profile, bridge, now) = known();
+    m1_half(&mut profile, &bridge);
+    bridge.borrow_mut().push(json!({"type": "preset"}));
+    profile.tick(now);
+    assert_neutral(&mut profile, &bridge);
+}
+
+#[test]
+fn reconnect_returns_macros_to_neutral() {
+    let (mut profile, bridge, now) = known();
+    m1_half(&mut profile, &bridge);
+    bridge.borrow_mut().reconnected();
+    profile.tick(now);
+    assert!(bridge.borrow_mut().take_requests().contains(&reset_all()));
+    // Offsets are unknown again until PRK-4 reports them; then M1 must catch at 0.
+    let zeros: Vec<Vec<f64>> = vec![vec![0.0; 8]; 4];
+    bridge.borrow_mut().push(json!({"type": "offsets", "values": zeros}));
+    profile.tick(now);
+    profile.handle(PERFORM, &fader(0, 0.6));
+    assert!(bridge.borrow_mut().take_requests().is_empty(), "takeover reset: no jump from 0");
+}
+
+#[test]
+fn leaving_the_profile_returns_macros_to_neutral() {
+    let (mut profile, bridge, _) = known();
+    m1_half(&mut profile, &bridge);
+    profile.leave();
+    profile.enter(PERFORM);
+    assert_neutral(&mut profile, &bridge);
+}
+
+#[test]
+fn every_default_destination_name_resolves() {
+    for (voice, name, _) in macros::DEFAULTS.iter().flatten() {
+        assert!(*voice < 4);
+        assert!(routes::DESTS.contains(name), "{name} is not a destination");
+    }
+}
+
+#[test]
+fn imported_macros_are_reloaded_before_the_next_assign() {
+    let dir = temp_dir("reload");
+    let bridge: SharedBridge = Rc::new(RefCell::new(LinkBridge::default()));
+    let mut profile = Prk4Profile::new(Rc::clone(&bridge)).with_store(&dir);
+    profile.tick(Instant::now());
+    let mut imported = Bank::default();
+    imported.dests[0].clear();
+    settings::apply(&dir, &settings::Settings { choice: None, macros: Some(imported) }).unwrap();
+    bridge.borrow_mut().reload_macros();
+    profile.tick(Instant::now());
+    // ASSIGN on M1 adds V1 cutoff to the imported (empty) M1, not to the stale default.
+    profile.handle(PERFORM, &press(Nav::Shift));
+    profile.handle(PERFORM, &press(Nav::FunctionA));
+    profile.handle(PERFORM, &release(Nav::Shift));
+    profile.handle(PERFORM, &touch(ControlId::Fader(0)));
+    profile.handle(PERFORM, &touch(ControlId::Encoder { row: 0, col: 0 }));
+    profile.handle(PERFORM, &release(Nav::FunctionA));
+    assert_eq!(macros::load(&dir).dests[0].len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn import_applies_nothing_when_a_write_fails() {
+    let dir = temp_dir("atomic");
+    std::fs::create_dir_all(&dir).unwrap();
+    // A folder where the macro tmp file goes makes that write fail after choice.json's tmp worked.
+    std::fs::create_dir(dir.join(format!("{}.json.{}.tmp", "prk4_macros", std::process::id()))).unwrap();
+    let new = settings::Settings { choice: None, macros: Some(Bank::default()) };
+    assert!(settings::apply(&dir, &new).is_err());
+    assert!(!dir.join("choice.json").exists(), "choice not applied alone");
+    assert!(!dir.join(macros::MACROS_FILE).exists());
     let _ = std::fs::remove_dir_all(&dir);
 }

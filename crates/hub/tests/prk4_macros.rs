@@ -67,7 +67,7 @@ fn defaults_match_the_approved_list() {
 
 #[test]
 fn macros_on_one_cell_are_summed_and_clamped() {
-    let mut bank = Bank { dests: Default::default() };
+    let mut bank = Bank { dests: Default::default(), scenes: [None; 2] };
     bank.dests[0] = vec![Dest { voice: 0, param: 4, depth: 128 }];
     bank.dests[1] = vec![Dest { voice: 0, param: 4, depth: 256 }];
     let mut pos = [0; macros::MACROS];

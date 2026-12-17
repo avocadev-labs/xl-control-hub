@@ -228,7 +228,7 @@ fn dialog_worker_exports_imports_and_refuses() {
     let out = run(Some(path.clone()), |w, tx| w.export(current.clone(), move |o| tx.send(o).unwrap()));
     assert_eq!(out, Outcome::Exported(path.clone()));
     let out = run(Some(path.clone()), |w, tx| w.import(move |o| tx.send(o).unwrap()));
-    assert_eq!(out, Outcome::Import { path: path.clone(), settings: current });
+    assert_eq!(out, Outcome::Import { path: path.clone(), settings: Box::new(current) });
     std::fs::write(&path, "{\"format\":\"x\"}").unwrap();
     let out = run(Some(path), |w, tx| w.import(move |o| tx.send(o).unwrap()));
     assert!(matches!(out, Outcome::ImportFailed(e) if e.starts_with("import refused")));

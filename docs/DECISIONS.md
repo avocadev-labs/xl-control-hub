@@ -171,3 +171,28 @@
     schema stays 1; an import writes both files to tmp first and renames only if all writes worked, then
     the running profile reloads the bank); never in PRK-4 presets. M5's BBD
     part waits for H18 (no BBD offset in the link).
+18. **SCENE MORPH is one more summed part (2026-12-17, H15b).** A scene is our part of the offsets
+    (manual + macros + morph as sent, clamped per cell, `DESTS` only, so ALGO and MODE are never in it) at
+    the time Play is pressed: fader 8 below half stores A, from half up B. Fader 8 adds
+    f × (B − A) to the same per-cell sum as the macros, and only when both scenes exist, so an
+    empty scene or fader 8 at the bottom changes nothing. Anchoring: a scene is our part of what
+    PRK-4 actually gets (sent total minus the outside base, so saturation never stores a value
+    nobody hears). When the capture leaves both scenes set, the manual part (kept unclamped in
+    i32; only the sent total is clamped) is set to that heard part minus the macros and the new
+    morph part, so the sound does not move and, with the macros where they were, the bottom of
+    fader 8 is A and the top is B exactly. `f` is a straight line 0..1, except after a capture
+    between the ends at position p: then the morph bends through it (B captured at p: A..B over
+    0..p, then B up to the top; A captured at p: A up to p, then A..B), because a straight line
+    through the captured sound at p cannot also hit both ends. The bend is temporary and dropped
+    when fader 8 reaches either end (where both shapes agree, so nothing jumps), on SHIFT + Play,
+    neutral, SHIFT RESET, reconnect and import. Moving a macro or the manual offsets after a
+    capture shifts the whole morph by that amount (summed parts). Audible effects:
+    SHIFT + Play with fader 8 up drops the morph part at once, so each cell jumps from its morph
+    value back to manual + macros (with fader 8 at the top that is from B to A, the manual part
+    staying); a settings import that replaces the scenes while fader 8 is up re-sends the totals at
+    once, so the sound jumps to the new A..B line at the current fader position (or to manual +
+    macros if the import has fewer than two scenes). Neither is smoothed: both are explicit actions.
+    Neutral (preset, leave, quit), SHIFT RESET and reconnect reset the fader position like the
+    macros; the scenes themselves are settings: saved with the bank in `prk4_macros.json` and the
+    export as `scenes` (`[A, B]`, each null or 4 × 8 units), with bank `version` 2; files without
+    them load with no scenes.

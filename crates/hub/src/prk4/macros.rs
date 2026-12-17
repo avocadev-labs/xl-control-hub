@@ -33,10 +33,39 @@ pub struct Dest {
     pub depth: i16,
 }
 
-/// Every macro's destinations.
+/// Scene slots of M8 SCENE MORPH (H15b): A, B.
+pub const SCENES: usize = 2;
+/// Bank JSON version written since H15b (scenes); files without it are version 1 (no scenes).
+pub const BANK_VERSION: u64 = 2;
+
+/// One scene: per-voice offsets relative to the sound, in 1/[`UNITS`] (DECISIONS #18).
+pub type Scene = [Offsets; VOICES];
+
+/// Where a scene was captured between the ends of fader 8 (temporary, never saved): the morph
+/// holds that scene from `pos` to its own end, so the capture does not move the sound and the
+/// ends still give A and B. Dropped when fader 8 reaches either end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Knot {
+    pub pos: i16,
+    /// 0 = A (captured below half), 1 = B.
+    pub slot: usize,
+}
+
+/// Morph fraction at `pos` as numerator/denominator (0 at the bottom, 1 at the top).
+fn morph_fraction(pos: i16, knot: Option<Knot>) -> (i32, i32) {
+    let (pos, units) = (i32::from(pos), i32::from(UNITS));
+    match knot {
+        Some(Knot { pos: k, slot: 1 }) if k > 0 => (pos.min(i32::from(k)), i32::from(k)),
+        Some(Knot { pos: k, slot: 0 }) if k < UNITS => ((pos - i32::from(k)).max(0), units - i32::from(k)),
+        _ => (pos, units),
+    }
+}
+
+/// Every macro's destinations and the two stored scenes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bank {
     pub dests: [Vec<Dest>; MACROS],
+    pub scenes: [Option<Scene>; SCENES],
 }
 
 /// One default destination: voice (0-based), [`DESTS`] name, depth -1..1.
@@ -67,7 +96,7 @@ fn d(&(voice, name, depth): &DefaultDest) -> Dest {
 
 impl Default for Bank {
     fn default() -> Self {
-        Self { dests: DEFAULTS.map(|list| list.iter().map(d).collect()) }
+        Self { dests: DEFAULTS.map(|list| list.iter().map(d).collect()), scenes: [None; SCENES] }
     }
 }
 
@@ -122,16 +151,40 @@ impl Bank {
         out
     }
 
-    /// The settings JSON (params by name).
+    /// Per-cell part of SCENE MORPH at `pos` (0..=UNITS, 0 = neutral): `f × (B − A)`, zero
+    /// unless both scenes are stored. `f` runs 0..1 along fader 8: a straight line, or bent
+    /// through `knot` after a capture between the ends (DECISIONS #18).
+    pub fn scene_part(&self, pos: i16, knot: Option<Knot>) -> [[i32; DESTS.len()]; VOICES] {
+        let [Some(a), Some(b)] = &self.scenes else {
+            return [[0; DESTS.len()]; VOICES];
+        };
+        let (num, den) = morph_fraction(pos, knot);
+        std::array::from_fn(|v| std::array::from_fn(|p| num * (i32::from(b[v][p]) - i32::from(a[v][p])) / den))
+    }
+
+    /// The settings JSON (params by name; scenes as unit rows in [`DESTS`] order).
     pub fn to_json(&self) -> Value {
         let row = |t: &Dest| json!({"voice": t.voice + 1, "param": DESTS[t.param], "depth": t.depth});
-        json!({"macros": self.dests.iter().map(|l| l.iter().map(row).collect::<Vec<_>>()).collect::<Vec<_>>()})
+        json!({
+            "version": BANK_VERSION,
+            "macros": self.dests.iter().map(|l| l.iter().map(row).collect::<Vec<_>>()).collect::<Vec<_>>(),
+            "scenes": self.scenes.iter().map(|s| s.map(|s| json!(s))).collect::<Vec<_>>(),
+        })
     }
 
     /// Validates [`Bank::to_json`] output.
     pub fn from_json(value: &Value) -> Result<Self, String> {
         let lists = value["macros"].as_array().filter(|l| l.len() == MACROS).ok_or("need 7 macros")?;
-        let mut bank = Self { dests: Default::default() };
+        let mut bank = Self { dests: Default::default(), scenes: [None; SCENES] };
+        match &value["scenes"] {
+            Value::Null => {}
+            Value::Array(list) if list.len() == SCENES => {
+                for (slot, scene) in bank.scenes.iter_mut().zip(list) {
+                    *slot = if scene.is_null() { None } else { Some(scene_from_json(scene)?) };
+                }
+            }
+            _ => return Err("need 2 scenes".into()),
+        }
         for (slot, list) in bank.dests.iter_mut().zip(lists) {
             let list = list.as_array().filter(|l| l.len() <= MAX_DESTS).ok_or("at most 4 destinations")?;
             for t in list {
@@ -149,7 +202,32 @@ impl Bank {
     }
 }
 
-/// Manual offsets plus macro sums, clamped to -UNITS..=UNITS.
+/// One scene: 4 voices of [`DESTS`]-length unit rows within -UNITS..=UNITS.
+fn scene_from_json(value: &Value) -> Result<Scene, String> {
+    let rows = value.as_array().filter(|r| r.len() == VOICES).ok_or("scene needs 4 voices")?;
+    let mut scene = [Offsets::default(); VOICES];
+    for (slot, row) in scene.iter_mut().zip(rows) {
+        let row = row.as_array().filter(|r| r.len() == DESTS.len()).ok_or("scene row needs 8 params")?;
+        for (unit, u) in slot.iter_mut().zip(row) {
+            let u = u.as_i64().filter(|u| u.abs() <= i64::from(UNITS)).ok_or("scene offset out of range")?;
+            *unit = i16::try_from(u).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(scene)
+}
+
+/// Fader 8 touched or moved: which scenes are stored and the morph position.
+pub fn scene_screen(scenes: &[Option<Scene>; SCENES], pos: i16) -> Screen {
+    let mark = |s: &Option<Scene>| if s.is_some() { "SET" } else { "--" };
+    Screen::Control {
+        title: "SCENE A>B".to_owned(),
+        param: format!("A {}  B {}", mark(&scenes[0]), mark(&scenes[1])),
+        value: format!("{}%", i32::from(pos) * 100 / i32::from(UNITS)),
+        hint: None,
+    }
+}
+
+/// Outside offsets plus our per-cell sums, clamped to -UNITS..=UNITS.
 pub fn totals(manual: &[Offsets; VOICES], contribution: &[[i32; DESTS.len()]; VOICES]) -> [Offsets; VOICES] {
     std::array::from_fn(|v| std::array::from_fn(|p| clamp(i32::from(manual[v][p]) + contribution[v][p])))
 }

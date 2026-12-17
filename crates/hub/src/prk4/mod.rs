@@ -173,8 +173,13 @@ pub struct Prk4Profile {
     store: Option<PathBuf>,
     /// Macro fader positions, 0..=UNITS (0 = neutral); temporary, never saved.
     macro_pos: [i16; MACROS],
+    /// SCENE MORPH fader position, 0..=UNITS (0 = neutral = scene A); temporary, never saved.
+    scene_pos: i16,
     /// Manual PERFORM offsets (encoders, SHIFT faders); PRK-4 gets these plus the macro sums.
-    manual: [Offsets; VOICES],
+    /// Unclamped (i32): clamping here would lose what saturation hides, so only `want` clamps.
+    manual: [[i32; routes::DESTS.len()]; VOICES],
+    /// SCENE MORPH bend after a capture between the ends of fader 8.
+    scene_knot: Option<macros::Knot>,
     /// Offsets set outside the Hub (PRK-4's own PERFORM panel, another source): kept under ours
     /// and restored on neutral.
     base: [Offsets; VOICES],
@@ -222,7 +227,9 @@ impl Prk4Profile {
             bank: Bank::default(),
             store: None,
             macro_pos: [0; MACROS],
-            manual: [Offsets::default(); VOICES],
+            scene_pos: 0,
+            manual: [[0; routes::DESTS.len()]; VOICES],
+            scene_knot: None,
             base: [Offsets::default(); VOICES],
             ours: [Offsets::default(); VOICES],
             assign: None,
@@ -647,13 +654,13 @@ impl Prk4Profile {
     /// part again, and the manual part follows, so neutral and the next nudge start from there.
     fn offsets_reverted(&mut self) {
         let shown = self.offsets.shown();
-        let contribution = self.bank.contribution(&self.macro_pos);
+        let contribution = self.auto_part();
         for v in 0..VOICES {
             for p in 0..routes::DESTS.len() {
                 let ours = shown[v][p] - self.base[v][p];
                 if ours != self.ours[v][p] {
                     self.ours[v][p] = ours;
-                    self.manual[v][p] = macros::clamp(i32::from(ours) - contribution[v][p]);
+                    self.manual[v][p] = i32::from(ours) - contribution[v][p];
                 }
             }
         }
@@ -685,11 +692,11 @@ impl Prk4Profile {
             return;
         };
         let current = self.offsets.shown()[voice][param];
-        let macro_part = self.bank.contribution(&self.macro_pos)[voice][param];
+        let macro_part = self.auto_part()[voice][param];
         // `manual` changes only by our own input: re-deriving it from a clamped total would lose
         // the part hidden by saturation, so neutral would no longer restore the sound.
         self.manual[voice][param] = match *event {
-            InputEvent::Relative { delta, .. } => perform::relative(self.manual[voice][param], delta),
+            InputEvent::Relative { delta, .. } => nudge_manual(self.manual[voice][param], delta),
             InputEvent::Absolute { id: ControlId::Fader(col), value, .. } => {
                 let pos = f64::from(value);
                 let caught =
@@ -698,7 +705,7 @@ impl Prk4Profile {
                     return;
                 }
                 let base = i32::from(self.base[voice][param]);
-                macros::clamp(i32::from(perform::from_fader(pos)) - base - macro_part)
+                i32::from(perform::from_fader(pos)) - base - macro_part
             }
             _ => return,
         };
@@ -709,10 +716,60 @@ impl Prk4Profile {
 
     /// Totals PRK-4 should hold: outside offsets plus manual plus macro sums, clamped.
     fn want(&self) -> [Offsets; VOICES] {
-        let contribution = self.bank.contribution(&self.macro_pos);
+        let contribution = self.auto_part();
         let ours: [[i32; routes::DESTS.len()]; VOICES] =
-            std::array::from_fn(|v| std::array::from_fn(|p| i32::from(self.manual[v][p]) + contribution[v][p]));
+            std::array::from_fn(|v| std::array::from_fn(|p| self.manual[v][p] + contribution[v][p]));
         macros::totals(&self.base, &ours)
+    }
+
+    /// Macro sums plus the SCENE MORPH part, per cell (unclamped).
+    fn auto_part(&self) -> [[i32; routes::DESTS.len()]; VOICES] {
+        let macros = self.bank.contribution(&self.macro_pos);
+        let scene = self.bank.scene_part(self.scene_pos, self.scene_knot);
+        std::array::from_fn(|v| std::array::from_fn(|p| macros[v][p] + scene[v][p]))
+    }
+
+    /// Play on PERFORM: stores our current part as scene A (fader 8 in the lower half) or B; SHIFT
+    /// clears both. The manual part absorbs the morph change (unclamped), and a capture between the
+    /// ends bends the morph through it, so capturing never moves the sound and the ends of fader 8
+    /// give A and B as captured (DECISIONS #18).
+    fn on_scene_button(&mut self) {
+        let Some(now) = self.now else {
+            return;
+        };
+        if self.shift {
+            self.bank.scenes = [None; macros::SCENES];
+            self.scene_knot = None;
+            self.say("SCENES CLEARED".to_owned());
+        } else {
+            if !self.offsets.known() {
+                return;
+            }
+            // Our part of what PRK-4 gets: the part saturation hides is dropped, so the ends of
+            // fader 8 give the scenes exactly while the sent value stays put.
+            let heard: [[i32; routes::DESTS.len()]; VOICES] = std::array::from_fn(|v| {
+                std::array::from_fn(|p| i32::from(self.want()[v][p]) - i32::from(self.base[v][p]))
+            });
+            let slot = usize::from(self.scene_pos >= UNITS / 2);
+            self.bank.scenes[slot] = Some(heard.map(|row| row.map(macros::clamp)));
+            let inside = self.scene_pos > 0 && self.scene_pos < UNITS;
+            self.scene_knot = inside.then_some(macros::Knot { pos: self.scene_pos, slot });
+            let after = self.auto_part();
+            for v in 0..VOICES {
+                for p in 0..routes::DESTS.len() {
+                    self.manual[v][p] = heard[v][p] - after[v][p];
+                }
+            }
+            self.say(format!("SCENE {} STORED", if slot == 0 { 'A' } else { 'B' }));
+        }
+        if let Some(dir) = &self.store
+            && let Err(e) = macros::save(dir, &self.bank)
+        {
+            eprintln!("scenes not saved: {e}");
+        }
+        if self.offsets.known() {
+            self.send_offsets(now);
+        }
     }
 
     /// Records our part of `want` (what neutral must undo).
@@ -741,18 +798,23 @@ impl Prk4Profile {
         let (InputEvent::Absolute { id: ControlId::Fader(col), value, .. }, Some(now)) = (*event, self.now) else {
             return;
         };
-        let FaderControl::Macro(m) = fader else {
-            return;
+        let slot = match fader {
+            FaderControl::Macro(m) => &mut self.macro_pos[m],
+            FaderControl::Scene => &mut self.scene_pos,
         };
         let pos = f64::from(value);
-        let current = f64::from(self.macro_pos[m]) / f64::from(UNITS);
+        let current = f64::from(*slot) / f64::from(UNITS);
         if !self.faders.get_mut(usize::from(col)).is_some_and(|t| t.feed(pos, current)) {
             return;
         }
         #[allow(clippy::cast_possible_truncation)]
         let units = (pos.clamp(0.0, 1.0) * f64::from(UNITS)).round() as i16;
-        self.macro_pos[m] = units;
-        self.show_macro(m);
+        *slot = units;
+        if fader == FaderControl::Scene && (units == 0 || units == UNITS) {
+            // At either end the bent and the straight morph agree, so the bend can go silently.
+            self.scene_knot = None;
+        }
+        self.show_fader(fader);
         self.send_offsets(now);
     }
 
@@ -761,7 +823,9 @@ impl Prk4Profile {
     /// reset, which would also drop offsets set on PRK-4's panel); the PERFORM faders catch again.
     fn neutral_macros(&mut self) {
         self.macro_pos = [0; MACROS];
-        self.manual = [Offsets::default(); VOICES];
+        self.scene_pos = 0;
+        self.scene_knot = None;
+        self.manual = [[0; routes::DESTS.len()]; VOICES];
         self.faders.iter_mut().for_each(Takeover::reset);
         let mut target = self.offsets.shown();
         {
@@ -785,15 +849,20 @@ impl Prk4Profile {
     /// drop all macro state and send nothing (a restore would write stale offsets into it).
     fn forget_macros(&mut self) {
         self.macro_pos = [0; MACROS];
-        self.manual = [Offsets::default(); VOICES];
+        self.scene_pos = 0;
+        self.scene_knot = None;
+        self.manual = [[0; routes::DESTS.len()]; VOICES];
         self.ours = [Offsets::default(); VOICES];
         self.base = [Offsets::default(); VOICES];
         self.faders.iter_mut().for_each(Takeover::reset);
     }
 
-    fn show_macro(&mut self, m: usize) {
+    fn show_fader(&mut self, fader: FaderControl) {
         if let Some(now) = self.now {
-            let screen = macros::fader_screen(m, self.macro_pos[m], self.bank.dests[m].len());
+            let screen = match fader {
+                FaderControl::Macro(m) => macros::fader_screen(m, self.macro_pos[m], self.bank.dests[m].len()),
+                FaderControl::Scene => macros::scene_screen(&self.bank.scenes, self.scene_pos),
+            };
             self.all_screen = Some((screen, Some(now + OLED_OVERLAY_HOLD)));
         }
     }
@@ -815,12 +884,14 @@ impl Prk4Profile {
         };
         // RESET drops every offset of the voice in PRK-4, outside ones included.
         for k in (0..VOICES).filter(|&k| target.is_none_or(|v| v == k)) {
-            self.manual[k] = Offsets::default();
+            self.manual[k] = [0; routes::DESTS.len()];
             self.base[k] = Offsets::default();
         }
         if target.is_none() {
             // SHIFT RESET also returns the macros to neutral; their faders must catch again.
             self.macro_pos = [0; MACROS];
+            self.scene_pos = 0;
+            self.scene_knot = None;
             self.faders.iter_mut().for_each(Takeover::reset);
         }
         self.say(text);
@@ -840,6 +911,7 @@ impl Prk4Profile {
     fn reload_bank(&mut self, dir: PathBuf, now: Instant) {
         self.assign = None;
         self.bank = macros::load(&dir);
+        self.scene_knot = None;
         if self.offsets.known() {
             self.send_offsets(now);
         }
@@ -1370,12 +1442,13 @@ impl Profile for Prk4Profile {
         }
         match *event {
             InputEvent::Pressed(ControlId::Nav(Nav::Shift)) => self.set_shift(true),
+            InputEvent::Pressed(ControlId::Nav(Nav::Play)) if page == PERFORM => self.on_scene_button(),
             InputEvent::Released(ControlId::Nav(Nav::Shift)) => self.set_shift(false),
             InputEvent::Pressed(control) => self.on_press(control),
             InputEvent::Released(control) => self.seq.release_elsewhere(control),
             InputEvent::Touched { id, on: true } if page == PERFORM => {
-                if let Some(FaderControl::Macro(m)) = perform::fader(id, self.shift) {
-                    self.show_macro(m);
+                if let Some(fader) = perform::fader(id, self.shift) {
+                    self.show_fader(fader);
                 } else if let (true, Some((voice, PerformControl::Offset(param)))) =
                     (self.offsets.known(), perform::control(id, self.shift))
                 {
@@ -1408,4 +1481,12 @@ impl Profile for Prk4Profile {
     fn draw(&self, page: usize, bitmap: &mut Bitmap) {
         self.screen(page).draw(&mut Canvas::new(bitmap));
     }
+}
+
+/// Encoder nudge of an unclamped manual part: steps like [`perform::relative`] inside
+/// -UNITS..=UNITS, and never pulls a value already beyond that range back towards it in a jump.
+fn nudge_manual(manual: i32, delta: i16) -> i32 {
+    let limit = i32::from(UNITS);
+    let moved = manual + i32::from(delta) * i32::from(perform::ENCODER_UNITS);
+    moved.clamp(manual.min(-limit), manual.max(limit))
 }

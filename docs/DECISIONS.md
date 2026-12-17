@@ -171,3 +171,14 @@
     schema stays 1; an import writes both files to tmp first and renames only if all writes worked, then
     the running profile reloads the bank); never in PRK-4 presets. M5's BBD
     part waits for H18 (no BBD offset in the link).
+18. **SCENE MORPH is one more summed part (2026-12-17, H15b).** A scene is our part of the offsets
+    (manual + macros + morph, clamped per cell, `DESTS` only, so ALGO and MODE are never in it) at
+    the time Play is pressed: fader 8 below half stores A, from half up B. Fader 8 adds
+    position × (B − A) to the same per-cell sum as the macros, and only when both scenes exist, so
+    an empty scene or fader 8 at the bottom changes nothing. A capture moves the manual part by
+    the change in the morph part, so the sound never jumps and the bottom/top of fader 8 give the
+    two captured sounds. SHIFT + Play clears both (the morph part goes, the manual part stays).
+    Neutral (preset, leave, quit), SHIFT RESET and reconnect reset the fader position like the
+    macros; the scenes themselves are settings: saved with the bank in `prk4_macros.json` and the
+    export as `scenes` (`[A, B]`, each null or 4 × 8 units), with bank `version` 2; files without
+    them load with no scenes.

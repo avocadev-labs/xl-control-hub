@@ -207,7 +207,7 @@ impl Shell {
                     self.status(&format!("import {}: nothing changes", path.display()));
                     return;
                 }
-                self.import.hold(new);
+                self.import.hold(*new);
                 self.show_import(&serde_json::json!({"path": path.display().to_string(), "changes": changes}));
             }
         }

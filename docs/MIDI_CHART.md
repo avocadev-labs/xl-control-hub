@@ -217,7 +217,9 @@ cleared when PRK-4 loads a state. Same voice columns and colours as SOUND (cols 
 | Encoder rows 1-3, A | `offset` `cut` / `drive` / `p1` | relative, 1/128 per detent, offset -1..+1. OLED `V2 CUTOFF +0.15`. LED brighter the larger the offset |
 | Encoder rows 1-3, B | `offset` `p2` / `send` / `level` | as column A |
 | Faders 1-7 | `offset` (sums) | macros M1-M7 (H15): bottom = neutral, position × depth added to each destination; soft takeover. OLED `M1 GLOBAL FILTER` / `4 DEST` / `50%` (M5: `BBD:H18`, the BBD part needs engine work) |
-| Fader 8 | — | M8 SCENE MORPH (H15b) |
+| Fader 8 | `offset` (sums) | M8 SCENE MORPH (H15b): bottom = scene A as captured (neutral), top = scene B, linear between; nothing until both scenes are stored; soft takeover. OLED `SCENE A>B` / `A SET  B --` / `42%` |
+| Play | `offset` (none if unchanged) | store scene A (fader 8 below half) or B (half and above): our current offsets, without a jump |
+| SHIFT + Play | `offset` | clear both scenes |
 | SHIFT + fader A / B | `offset` `tune` / `decay` | absolute, centre = no offset, soft takeover from the current offset (moved under SHIFT by H15) |
 | Button row 1, A | `trig` | TRIG; SHIFT: SOLO |
 | Button row 1, B | `mute` | MUTE (SHIFT: MUTE) |

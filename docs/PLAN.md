@@ -65,9 +65,9 @@ order stay SOUND, MIXER, MOD, SEQ, PERFORM, MASTER FX.
       from there (SHIFT clears) (DECISIONS #15)
 
 - [x] H14: CONTROL ALL on Mute/Select
-- [ ] H15: PERFORM macros M1-M7 with ASSIGN, plus M8 scene A/B morph
+- [x] H15: PERFORM macros M1-M7 with ASSIGN, plus M8 scene A/B morph
   - [x] H15a: macros M1-M7 + ASSIGN + SHIFT+fader TUNE/DECAY, saved + exported
-  - [ ] H15b: M8 scene A/B store (Play) + morph over continuous offsets
+  - [x] H15b: M8 scene A/B store (Play) + morph over continuous offsets
 - [ ] H16: SEQ step copy/paste/clear/undo gestures
 - [ ] H17: OLED bitmap graphics with text fallback
 - [ ] H18: PRK-4 link additions (BPM/kit, transport, P1/P2 names per algorithm, BBD/master offsets); this is in the prk4 repo

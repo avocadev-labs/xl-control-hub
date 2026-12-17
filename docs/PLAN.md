@@ -70,7 +70,9 @@ order stay SOUND, MIXER, MOD, SEQ, PERFORM, MASTER FX.
   - [x] H15b: M8 scene A/B store (Play) + morph over continuous offsets
 - [x] H16: SEQ step copy/paste/clear/undo gestures
 - [x] H17: OLED bitmap graphics with text fallback
-- [ ] H18: PRK-4 link additions (BPM/kit, transport, P1/P2 names per algorithm, BBD/master offsets); this is in the prk4 repo
+- [x] H18: PRK-4 link additions (BPM, transport, BBD/master offsets; PRK-4 sends no kit name)
+  - [x] H18a (prk4): `status`, `transport`/`tap`, global offsets (PRK-4 §51)
+  - [x] H18b: home BPM line, Play/SHIFT+Play transport, global macro destinations (DECISIONS #21)
 - [ ] H19: DFAM Companion profile
 
 ## Out of scope for now

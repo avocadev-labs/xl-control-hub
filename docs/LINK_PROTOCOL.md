@@ -29,7 +29,8 @@ Hub ↔ PRK-4 plugin instance, DECISIONS #3 and #6. Design, limits and security 
 | `preset` | `rev` | subscribed: state or preset loaded (re-read with `list`) |
 | `mutes` | `on`: [bool ×4] | subscribed: right after a `subscribe` reply, then whenever a voice mute changes (panel, Hub, state or preset load); optional, H3b |
 | `routes` | `routes`: [{`dest`: null or a voice param name, `depth`: 0..7} ×4] | subscribed: right after `mutes` on subscribe, then whenever a voice's LFO route changes (panel, Hub, state or preset load); optional, H5 |
-| `offsets` | `values`: [[f32 ×8 in `tune`,`decay`,`p1`,`p2`,`cut`,`drive`,`send`,`level` order, -1..1] ×4] | subscribed: right after `routes` on subscribe, then whenever an offset changes; optional, H7 |
+| `offsets` | `values`: [[f32 ×8 in `tune`,`decay`,`p1`,`p2`,`cut`,`drive`,`send`,`level` order, -1..1] ×4], `global`?: [f32 ×8 in `bbd_time`,`bbd_feedback`,`bbd_rate`,`bbd_depth`,`master_volume`,`master_send`,`master_threshold`,`master_amount` order] | subscribed: right after `routes` on subscribe, then whenever an offset changes; optional, H7; `global` since PRK-4 §51 (absent = all 0) |
+| `status` | `bpm` (f or null), `playing` (bool), `clock` (`host` or `internal`) | after `hello`, on subscribe, then on change at most every 250 ms; no kit/preset number or name; optional, PRK-4 DECISIONS §51 |
 | `pattern` | `voice` (1..4), `track`: PRK-4 panel form {`len` 1..16, `dir` 0..3 FWD/BWD/PP/RND, `rate` 0..7 (`/8 /4 /2 /4/3 x1 x2 x3/2 x4`), `groove` 0..3 A/B/C/RND or 4 off, `shuffle` 0..15, `mute`, `solo`, `steps` [{`on`, `acc`, `prob`, `rat` 1..5, `cond` null or [a,b], `locks` null or {param: 0..1}, `swl`? {`algo`?, `mode`?, `vcf`?}, `eng`? [0..1 or null ×6 in `e f g h crush ring` order]} ×16]} | subscribed: one per voice after `routes` on subscribe, then for each voice whose row changes (any source); optional, H6a |
 | `labels` | `voices`: [{`algo` 0..3, `mode` 0..3, `labels`: [L ×6 in P1, P2, E, F, G, H order]} ×4], `table`? [voice][algo 0..2][mode 0..2][L ×6]; L = {`long`, `short`} or null (no name: the Hub shows the control dark) | after `hello`, `params` and on subscribe (with `table`), then when any ALGO/MODE host param changes (without `table`); optional, PRK-4 DECISIONS §50 |
 | `playhead` | `pos`: [step 0..15 or -1 stopped ×4] | subscribed: after the `pattern`s on subscribe, then whenever a playhead moves (at most ~30 Hz); optional, H6a |
@@ -48,7 +49,10 @@ Replies come in request order; any event may arrive between them.
 | `step` | `voice` (1..4), `step` (1..16), any of `on`, `accent`, `prob` (1/0.9/0.5/0.25/0.1), `ratchet` (1..5), `cond` ([a,b], 1 ≤ a < b ≤ 8, or null), `lock` {`param`: voice param name (0..1), `e`/`f`/`g`/`h`/`crush`/`ring` (0..1) or `algo`/`mode` (0, 1 or 2), `value` null clears}: panel rules (off resets the step, accent turns it on, chance < 1 clears odds, odds set chance 1); any invalid field is `bad request: ...` and nothing changes; replies `ok` (optional, H6a) |
 | `track` | `voice` (1..4), any of `len`, `dir`, `rate`, `groove`, `shuffle` (ranges as in `pattern`); replies `ok` (optional, H6a) |
 | `offset` | `voice` (1..4), `param` (voice param name), `value` (-1..1, absolute): temporary offset PRK-4 adds after locks and LFO, clamped 0..1; not a host param, never saved, cleared on state load; out of range is `bad request: ...`; replies `ok` (optional, H7, PRK-4 DECISIONS §44) |
-| `offset_reset` | `voice` (1..4, or `null`/absent = all): clear offsets; replies `ok` (optional, H7) |
+| `offset` (global) | no `voice`, `param` one of the `offsets.global` names, `value` -1..1: BBD/master offset, ramped in PRK-4; same rules as a voice offset (optional, PRK-4 §51) |
+| `offset_reset` | `voice` (1..4, or `null`/absent = all, global row included): clear offsets; replies `ok` (optional, H7) |
+| `transport` | `play` (bool): standalone PLAY/STOP; in a host plugin the reply is `error` `host transport` (optional, PRK-4 §51) |
+| `tap` | tap tempo (standalone; the first tap only answers `ok`); in a plugin `error` `host transport` (optional, PRK-4 §51) |
 | `trig` | `voice` (1..4), `velocity` (above 0 up to 1, default 1; 0 or less is `bad request: ...`, as MIDI velocity 0 is a note-off; accent at the MIDI note-on threshold): hit the voice now; replies `ok` (optional, H3b) |
 
 `mute` and `trig` are optional v1 additions (protocol stays v1). An older PRK-4 answers them
@@ -84,3 +88,6 @@ There is no transport request (the host owns PLAY), so the Hub's PLAY stays dark
   and opening and closing the panel while audio runs fixes it. PRK-4 `docs/DECISIONS.md` §36.
 - `track` is always null: nih-plug does not expose the host's track name.
 - Echo latency ~33 ms (the plugin diffs parameter values at ~30 Hz on its link thread).
+
+PRK-4 clears every link offset (voice and global) when its last subscriber drops; the Hub treats a
+reconnect as a fresh start (forgets its macro state, sends nothing).

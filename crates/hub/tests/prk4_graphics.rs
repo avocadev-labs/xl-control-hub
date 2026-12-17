@@ -191,7 +191,7 @@ fn text_mode_keeps_the_h12_layout_of_main() {
     for (strip, grid, linked) in
         [(None, None, true), (strip, None, true), (None, grid.clone(), true), (strip, grid, true), (None, None, false)]
     {
-        let home = Screen::Home { title: "01 SOUND".into(), info: "V1  V2".into(), strip, grid, linked };
+        let home = Screen::Home { title: "01 SOUND".into(), info: "V1  V2".into(), tempo: None, strip, grid, linked };
         assert!(same_pixels(&text(&home), &home_expected), "Home y 22/48; no logo, strip or grid");
     }
 }

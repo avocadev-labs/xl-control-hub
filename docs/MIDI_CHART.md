@@ -107,11 +107,11 @@ as SOUND. No pan: PRK-4 has a mono output.
 | Encoder row 1, A | `drive_n` | relative, 1/128 per detent |
 | Encoder row 2, A | `cut_n` | as above |
 | Encoder row 3, A | `decay_n` | as above |
-| Encoder row 1, B | `send_n` | as above; also moves the FX send fader's takeover target (the fader must catch again) |
+| Encoder row 1, B | `send_n` | as above; also moves the FX send fader (right)'s takeover target (the fader must catch again) |
 | Encoder row 2, B | — | dark: LFO depth has no per-voice param in PRK-4 (only global `lfo_level`, MOD page) |
 | Encoder row 3, B | `tune_n` | relative |
-| Fader A | `send_n` | soft takeover (shares the value with encoder row 1 B) |
-| Fader B | `level_n` | soft takeover |
+| Fader A (left) | `level_n` | soft takeover, VOLUME as on SOUND |
+| Fader B (right) | `send_n` | soft takeover (shares the value with encoder row 1 B) |
 | Button row 1, A | link `mute` | MUTE toggle; SHIFT: MUTE all (any voice unmuted → mute all, else unmute all; ends solo without restoring). LED dim, lit when all muted |
 | Button row 1, B | Hub SOLO | SOLO as on SOUND; SHIFT: SOLO clear (end solo, restore the earlier mutes; nothing without a solo). LED dim, lit while a solo is on |
 | Button row 2, A | link `trig` | TRIG, with or without SHIFT |
@@ -270,7 +270,7 @@ with the value, switches lit when on; the voice sends in their voice colour.
 | Encoder row 1, cols 5-6 | `bbd_dark`, `bbd_long` | switch: turn right = on, left = off |
 | Encoder row 1, cols 7-8 | `master_send`, `master_threshold` | relative (SEND, COMP THR) |
 | Encoder row 2, cols 1-2 | `master_amount`, `master_volume` | relative (COMP AMOUNT, VOLUME); cols 3-8 dark |
-| Encoder row 3, cols 1-4 | `send_1` … `send_4` | relative (FX SEND of V1..V4, voice colour; same param as the SOUND right fader and MIXER fader A, which catch again after a turn); cols 5-8 dark |
+| Encoder row 3, cols 1-4 | `send_1` … `send_4` | relative (FX SEND of V1..V4, voice colour; same param as the SOUND and MIXER right fader, which catch again after a turn); cols 5-8 dark |
 | Faders 1-5 | `bbd_time`, `bbd_feedback`, `master_send`, `master_threshold`, `master_amount` | soft takeover |
 | Faders 6-7 | — | dark |
 | Fader 8 | `master_volume` | soft takeover |

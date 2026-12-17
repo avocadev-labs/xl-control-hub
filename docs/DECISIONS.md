@@ -228,3 +228,4 @@
     `voice` in `prk4_macros.json` is global; older files (all with `voice`) load unchanged. M5 DELAY
     THROW now defaults to V1/V3 send + BBD feedback + master send. ASSIGN still picks destinations
     by touching voice knobs only, so a global destination comes from the defaults or a settings file.
+22. **MIXER faders match SOUND (2026-12-17).** Left fader = VOLUME (`level`), right = FX SEND (`send`) on every voice, so the hands never learn two layouts; only ENGINE differs (CRUSH/RING).

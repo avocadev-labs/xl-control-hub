@@ -770,14 +770,21 @@ impl Prk4Profile {
         let delta = match *event {
             InputEvent::Relative { delta, .. } => f64::from(delta) * ENCODER_STEP,
             InputEvent::Absolute { id: ControlId::Fader(col), value, .. } => {
-                let caught = self.faders.get_mut(usize::from(col)).is_some_and(|t| t.feed(f64::from(value), current));
-                if !caught {
+                let Some(tracker) = self.faders.get_mut(usize::from(col)) else {
+                    return true;
+                };
+                let catching = !tracker.caught();
+                if !tracker.feed(f64::from(value), current) {
                     return true;
                 }
-                // From the touched voice's shadow, not its clamped value: a pinned voice must not
-                // add the clamp gap to the next move.
+                // On the catch the touched voice's shadow is rebased onto its clamped value, so a
+                // pinned voice's clamp gap neither jumps the others now nor doubles the next move.
                 self.all.sync(base, voices);
-                let touched = voice_of_param(id).and_then(|v| self.all.shadow(base, v)).unwrap_or(current);
+                let voice = voice_of_param(id);
+                if catching && let Some(v) = voice {
+                    self.all.rebase(base, v, current);
+                }
+                let touched = voice.and_then(|v| self.all.shadow(base, v)).unwrap_or(current);
                 f64::from(value) - touched
             }
             _ => return false,

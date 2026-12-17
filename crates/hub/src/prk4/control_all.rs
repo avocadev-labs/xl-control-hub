@@ -83,8 +83,22 @@ impl ControlAll {
 
     /// Starts tracking `base` from `current` if new; if any voice's value differs from what was
     /// last sent (moved outside the Hub), the shadows start again from `current` so nothing jumps.
+    /// A voice that becomes known mid-gesture (its ENGINE control lit up) joins at its current value.
     pub fn sync(&mut self, base: &str, current: [Option<f64>; VOICES]) {
-        self.origin.entry(base.to_owned()).or_insert(current);
+        let origin = self.origin.entry(base.to_owned()).or_insert(current);
+        for (o, c) in origin.iter_mut().zip(current) {
+            if o.is_none() {
+                *o = c;
+            }
+        }
+        if let Some(start) = self.start.get_mut(base) {
+            let moved = self.moved.get(base).copied().unwrap_or(0.0);
+            for (s, c) in start.iter_mut().zip(current) {
+                if s.is_none() {
+                    *s = c.map(|c| c - moved);
+                }
+            }
+        }
         let outside = self.sent.get(base).is_some_and(|sent| {
             (0..VOICES).any(|v| matches!((sent[v], current[v]), (Some(s), Some(c)) if (s - c).abs() > SAME))
         });
@@ -99,6 +113,15 @@ impl ControlAll {
     pub fn shadow(&self, base: &str, voice: usize) -> Option<f64> {
         let start = self.start.get(base)?.get(voice).copied().flatten()?;
         Some(start + self.moved.get(base).copied().unwrap_or(0.0))
+    }
+
+    /// Rebases voice `voice`'s shadow of `base` onto `value` (a fader catching a pinned voice), so
+    /// the catch itself moves no other voice.
+    pub fn rebase(&mut self, base: &str, voice: usize, value: f64) {
+        let moved = self.moved.get(base).copied().unwrap_or(0.0);
+        if let Some(slot) = self.start.get_mut(base).and_then(|s| s.get_mut(voice)) {
+            *slot = Some(value - moved);
+        }
     }
 
     /// Moves param `base` by `delta` on every voice from `current` (each voice's known value, `None`

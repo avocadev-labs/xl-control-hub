@@ -142,8 +142,9 @@
     on all four voices with plain `set`s; no new link request or param. No drift: per param the
     Hub keeps each voice's start value and one summed change, and sends clamp(start + change), so
     values pinned at 0 or 1 regain their spacing. The summed change stays within
-    [-max(start), 1 - min(start)] (no dead zone); a fader moves from the touched voice's unclamped
-    value. A value changed outside the Hub mid-gesture (PRK-4 mouse, automation) rebases that
+    [-max(start), 1 - min(start)] (no dead zone); a fader that catches a pinned voice rebases that
+    voice's shadow onto its clamped value (the catch moves nobody), then moves all by the same delta.
+    A voice that lights up mid-gesture joins at its current value. A value changed outside the Hub mid-gesture (PRK-4 mouse, automation) rebases that
     param's shadows on the current values, so nothing jumps. SHIFT + Mute/Select sets the gesture's
     first values back. A preset load or reconnect clears everything (and unlatches).
     Off on SEQ, PERFORM and MASTER FX (OLED `VOICE PAGES ONLY`; a press there while latched

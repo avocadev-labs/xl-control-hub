@@ -216,12 +216,28 @@ fn fader_from_pinned_voice_has_no_double_jump() {
     p.handle(MIXER, &turned(knob, 32));
     sets(&bridge);
     p.handle(MIXER, &InputEvent::Absolute { id: fader, value: 1.0, raw: 127 });
+    let caught: Vec<_> = sets(&bridge).into_iter().map(|(_, v)| v).collect();
+    assert!(caught.is_empty() || close(&caught, &[0.75, 1.0, 0.75, 0.75]), "the catch moves nobody: {caught:?}");
     p.handle(MIXER, &InputEvent::Absolute { id: fader, value: 0.95, raw: 121 });
     let first: Vec<_> = sets(&bridge).into_iter().map(|(_, v)| v).collect();
     p.handle(MIXER, &InputEvent::Absolute { id: fader, value: 0.9, raw: 114 });
     let second: Vec<_> = sets(&bridge).into_iter().map(|(_, v)| v).collect();
-    assert!(close(&first, &[0.55, 0.95, 0.55, 0.55]), "V2 follows the fader at once: {first:?}");
-    assert!(close(&second, &[0.5, 0.9, 0.5, 0.5]), "one step, no second jump: {second:?}");
+    assert!(close(&first, &[0.7, 0.95, 0.7, 0.7]), "a 0.05 move moves the others 0.05: {first:?}");
+    assert!(close(&second, &[0.65, 0.9, 0.65, 0.65]), "one step, no second jump: {second:?}");
+}
+
+#[test]
+fn pure_voice_joining_mid_gesture_starts_at_its_value() {
+    let mut all = ControlAll::default();
+    let (out, _) = all.apply("decay", [Some(0.2), None, Some(0.5), None], 0.1);
+    assert_eq!(out[1], None);
+    // V2's ENGINE control lights up at 0.6.
+    let (out, moved) = all.apply("decay", [out[0], Some(0.6), out[2], None], 0.1);
+    assert!((moved - 0.2).abs() < 1e-9, "{moved}");
+    assert!(close(&out.iter().flatten().copied().collect::<Vec<_>>(), &[0.4, 0.7, 0.7]), "{out:?}");
+    let (out, _) = all.apply("decay", out, -0.2);
+    assert!(close(&out.iter().flatten().copied().collect::<Vec<_>>(), &[0.2, 0.5, 0.5]), "V2 below its join: {out:?}");
+    assert_eq!(all.snapshot()[0].1[1], Some(0.6), "restore puts V2 back where it joined");
 }
 
 #[test]

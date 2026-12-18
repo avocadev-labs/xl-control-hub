@@ -283,6 +283,14 @@ fn remembered_hand_back_never_opens_the_ports() {
     assert!(rig.sent().is_empty());
 }
 
+/// No linked instances: route changes have nothing to flush or pick.
+struct NoLink;
+
+impl xl_control_hub::runner::LinkRouting for NoLink {
+    fn flush_left(&mut self, _left: usize) {}
+    fn pick(&mut self, _key: &str) {}
+}
+
 /// A `--pick` written by another process while the hub runs: hand-back closes the device, `auto`
 /// afterwards reopens it exactly once (the route step of the runner, with a fake transport).
 #[test]
@@ -299,7 +307,7 @@ fn choice_file_change_applies_while_running() {
         let mut choice = None;
         if runner::poll_choice_file(watcher, &dir, &mut choice).is_some() {
             let route = choice::resolve(choice.as_ref(), &[], None, false);
-            runner::apply_route(&mut rig.hub, &route, |_| {});
+            runner::apply_route(&mut rig.hub, &route, &mut NoLink);
         }
         rig.tick(1000);
     };

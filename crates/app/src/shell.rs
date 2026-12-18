@@ -15,13 +15,14 @@ use tao::window::{Window, WindowBuilder};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 use wry::{WebView, WebViewBuilder};
-use xl_control_hub::choice;
+use xl_control_hub::choice::{self, Target};
 use xl_control_hub::lock::HubLock;
 use xl_control_hub::session::Command;
 use xl_control_hub::settings;
 use xl_control_hub_app::hub_thread::{self, HubThread};
 use xl_control_hub_app::ipc::{self, Request, RestoreGate};
 use xl_control_hub_app::menu::{self, Entry};
+use xl_control_hub_app::prk4_app::{self, AppWorker, LaunchOutcome, MacSystem};
 use xl_control_hub_app::quit;
 use xl_control_hub_app::settings_dialog::{DialogWorker, ImportGate, NativeDialogs, Outcome};
 use xl_control_hub_app::view::{UpdateFilter, mapping_json};
@@ -37,6 +38,7 @@ enum UserEvent {
     Ipc(String),
     Menu(MenuEvent),
     Dialog(Outcome),
+    Launch(LaunchOutcome),
 }
 
 /// Runs until Quit; never returns.
@@ -55,6 +57,7 @@ pub fn run(hub: HubThread, running: Arc<AtomicBool>, lock: HubLock, dir: PathBuf
         lock: Some(lock),
         dir,
         dialogs: Some(DialogWorker::new(Arc::new(NativeDialogs))),
+        apps: Some(AppWorker::new(Arc::new(MacSystem))),
         ..Shell::default()
     };
     event_loop.run(move |event, target, control_flow| {
@@ -65,6 +68,7 @@ pub fn run(hub: HubThread, running: Arc<AtomicBool>, lock: HubLock, dir: PathBuf
             Event::UserEvent(UserEvent::Ipc(body)) => shell.ipc(body),
             Event::UserEvent(UserEvent::Menu(event)) => shell.menu_click(event.id.0.as_str(), target),
             Event::UserEvent(UserEvent::Dialog(outcome)) => shell.dialog_done(outcome.clone()),
+            Event::UserEvent(UserEvent::Launch(outcome)) => shell.launch_done(outcome.clone()),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => shell.hide(),
             _ => {}
         }
@@ -91,11 +95,16 @@ struct Shell {
     dir: PathBuf,
     dialogs: Option<DialogWorker>,
     import: ImportGate,
+    /// Launches and activates PRK-4 off the main thread.
+    apps: Option<AppWorker>,
+    /// Counts the user's own picks; a launch only picks if none happened since its click.
+    user_picks: u64,
+    launch_clicked: u64,
 }
 
 impl Shell {
     fn start(&mut self) {
-        self.menu = menu::entries(None, None);
+        self.menu = menu::entries(None, None, &|_| false);
         match TrayIconBuilder::new()
             .with_icon(tray_icon())
             .with_icon_as_template(true)
@@ -117,7 +126,10 @@ impl Shell {
             if hub.handle.is_finished() && shared.stopped().is_none() && self.running.load(Ordering::SeqCst) {
                 shared.stop("the session thread ended");
             }
-            (menu::entries(shared.snapshot(), shared.stopped()), shared.window_json())
+            let snapshot = shared.snapshot();
+            let known = self.apps.as_ref().map(|a| a.standalone_pids(&menu::prk4_pids(snapshot))).unwrap_or_default();
+            let visible = snapshot.map(|s| menu::without_pids(s, &known.pending));
+            (menu::entries(visible.as_ref(), shared.stopped(), &|pid| known.found.contains(&pid)), shared.window_json())
         };
         if entries != self.menu {
             if let Some(tray) = self.tray.as_ref() {
@@ -139,8 +151,16 @@ impl Shell {
         match id {
             menu::OPEN => self.open(target),
             menu::QUIT => self.running.store(false, Ordering::SeqCst),
+            menu::LAUNCH_PRK4 => self.launch_prk4(),
             _ => match id.strip_prefix(menu::PICK_PREFIX).map(choice::parse_pick) {
-                Some(Ok(pick)) => self.send(Command::Pick(pick)),
+                Some(Ok(pick)) => {
+                    if let Some(Target::Prk4(key)) = &pick
+                        && let (Some(apps), Some(pid)) = (self.apps.as_ref(), prk4_app::key_pid(key))
+                    {
+                        apps.activate(pid);
+                    }
+                    self.user_pick(pick);
+                }
                 Some(Err(e)) => self.error(&format!("menu: {e}")),
                 None => {}
             },
@@ -149,7 +169,7 @@ impl Shell {
 
     fn ipc(&mut self, body: &str) {
         match ipc::parse(body) {
-            Ok(Request::Pick(pick)) => self.send(Command::Pick(pick)),
+            Ok(Request::Pick(pick)) => self.user_pick(pick),
             Ok(Request::RestoreDefaultsRequest) => self.restore.request(Instant::now()),
             Ok(Request::RestoreDefaults) if self.restore.confirm(Instant::now()) => self.send(Command::RestoreDefaults),
             Ok(Request::RestoreDefaults) => self.error("restore defaults rejected: not requested first"),
@@ -158,7 +178,7 @@ impl Shell {
             Ok(Request::ImportApply) => match self.import.confirm() {
                 Some(new) => match settings::apply(&self.dir, &new) {
                     Ok(()) => {
-                        self.send(Command::Pick(new.choice));
+                        self.user_pick(new.choice);
                         if new.macros.is_some() {
                             self.send(Command::ReloadMacros);
                         }
@@ -191,6 +211,44 @@ impl Shell {
         let started = self.dialogs.as_ref().is_some_and(|d| d.import(move |o| deliver(proxy, o)));
         if !started {
             self.error("a settings dialog is already open");
+        }
+    }
+
+    /// "PRK-4" while no standalone is linked: launch it on a worker, pick it once it links.
+    fn launch_prk4(&mut self) {
+        let Some(hub) = self.hub.as_ref() else { return };
+        let shared = Arc::clone(&hub.shared);
+        let linked = move || menu::prk4_keys(hub_thread::lock(&shared).snapshot());
+        let proxy = self.proxy.clone();
+        let clicked = self.user_picks;
+        let started = self.apps.as_ref().is_some_and(|a| {
+            a.launch(linked, move |outcome| {
+                if let Some(proxy) = proxy {
+                    let _ = proxy.send_event(UserEvent::Launch(outcome));
+                }
+            })
+        });
+        if started {
+            self.launch_clicked = clicked;
+        }
+        self.status("starting PRK-4…");
+    }
+
+    /// A pick the user made (menu, window or import): it also overrides a pending launch's pick.
+    fn user_pick(&mut self, pick: Option<Target>) {
+        self.user_picks += 1;
+        self.send(Command::Pick(pick));
+    }
+
+    /// The launch worker finished: pick the linked standalone, or say why not (choice unchanged).
+    fn launch_done(&mut self, outcome: LaunchOutcome) {
+        match outcome {
+            LaunchOutcome::Linked(_) => {
+                if let Some(key) = prk4_app::linked_pick(&outcome, self.launch_clicked, self.user_picks) {
+                    self.send(Command::Pick(Some(Target::Prk4(key.to_owned()))));
+                }
+            }
+            LaunchOutcome::Failed(why) => self.status(&why),
         }
     }
 

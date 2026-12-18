@@ -311,6 +311,11 @@ ABLETON LIVE, GENERIC MIDI. While the picker is open, no control reaches the ins
 of the press that selected is swallowed too. Open: Page ◂ ▸ and Track ◂ ▸ lit white, Play green.
 
 The menu bar item and window offer the same choices plus automatic.
+The menu bar item always lists **PRK-4** (the standalone app) after Automatic, even when it is not
+running: a click launches `/Applications/PRK-4.app` if needed, brings it to the front, and picks it
+once it links (up to 10 s; if it never links a status line says so and the previous choice stays).
+A running standalone appears only once, as "PRK-4"; plugin instances keep their own entries, and
+picking one also brings its host app to the front (DECISIONS #26).
 
 ## AVOCADO DRUMS (pass-through)
 

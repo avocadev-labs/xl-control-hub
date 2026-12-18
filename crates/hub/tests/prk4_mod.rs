@@ -129,8 +129,8 @@ fn turns_and_presses_send_route_requests() {
     assert_eq!(
         bridge.borrow_mut().take_requests(),
         vec![
-            json!({"type": "route", "voice": 2, "dest": "drive", "depth": 3}),
-            json!({"type": "route", "voice": 2, "dest": "drive", "depth": 2}),
+            json!({"type": "route", "voice": 2, "dest": "level", "depth": 3}),
+            json!({"type": "route", "voice": 2, "dest": "level", "depth": 2}),
             json!({"type": "route", "voice": 1, "dest": "level", "depth": 0}),
         ]
     );
@@ -170,4 +170,53 @@ fn lfo_buttons_step_global_params() {
     profile.handle(MOD, &InputEvent::Pressed(ControlId::Nav(Nav::Shift)));
     profile.handle(MOD, &InputEvent::Pressed(btn(1, 2)));
     assert_eq!(bridge.borrow_mut().take_sets(), vec![("lfo_on".to_owned(), 1.0), ("lfo_wave".to_owned(), 1.0)]);
+}
+
+fn v2_routes(dest: &str) -> serde_json::Value {
+    let off = json!({"dest": OFF, "depth": 0});
+    json!({"type": "routes", "routes": [off, {"dest": dest, "depth": 3}, off, off]})
+}
+
+#[test]
+fn intermediate_echo_of_a_fast_dest_turn_does_not_flicker() {
+    // #4: two DEST steps faster than PRK-4's echo; the echo of the first is still ours.
+    let (mut profile, bridge, now) = profile();
+    bridge.borrow_mut().push(routes_event());
+    profile.tick(now);
+    profile.handle(MOD, &turn(enc(0, 2), 1));
+    profile.handle(MOD, &turn(enc(0, 2), 1));
+    bridge.borrow_mut().take_requests();
+    bridge.borrow_mut().push(v2_routes("drive"));
+    profile.tick(now);
+    profile.handle(MOD, &turn(enc(0, 3), -1));
+    assert_eq!(
+        bridge.borrow_mut().take_requests(),
+        vec![json!({"type": "route", "voice": 2, "dest": "send", "depth": 2})],
+        "shown DEST stays at SEND"
+    );
+    bridge.borrow_mut().push(v2_routes("tune"));
+    profile.tick(now);
+    profile.handle(MOD, &turn(enc(0, 3), 1));
+    assert_eq!(
+        bridge.borrow_mut().take_requests(),
+        vec![json!({"type": "route", "voice": 2, "dest": "tune", "depth": 4})],
+        "a value we never sent is still an outside change"
+    );
+}
+
+#[test]
+fn fast_dest_and_depth_turns_move_every_detent() {
+    // #4: a delta of 2 is two steps, not one.
+    let (mut profile, bridge, now) = profile();
+    bridge.borrow_mut().push(routes_event());
+    profile.tick(now);
+    profile.handle(MOD, &turn(enc(0, 2), 2));
+    profile.handle(MOD, &turn(enc(0, 3), -2));
+    assert_eq!(
+        bridge.borrow_mut().take_requests(),
+        vec![
+            json!({"type": "route", "voice": 2, "dest": "send", "depth": 3}),
+            json!({"type": "route", "voice": 2, "dest": "send", "depth": 1}),
+        ]
+    );
 }

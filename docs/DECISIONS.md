@@ -256,3 +256,4 @@
     applying it; acceptable, since that move was computed from the old preset.
     A very busy plugin with a full listen backlog can refuse a reconnect and be dropped briefly;
     the next scan lists it again.
+24. **Feel fixes #4-#6 (2026-12-18).** Pending link state (routes, mutes, SEQ rows) keeps every value sent while a voice is pending; a PRK-4 echo of any of them is ours, so fast DEST turns and fast RECORD pad hits no longer flicker or revert (and a pad can't overwrite an accent from a reverted row). Any value we never sent is still an outside change. DEST/DEPTH encoders move by the full delta (one step per detent; the MOD hold keeps one step per event). SEQ "used" is tracked per hold: a gesture (turn, copy/paste, clear, undo, page change) marks only the steps held at that moment, and those never toggle on release (H16 rule kept); a step pressed after the gesture starts a fresh hold and toggles on a plain tap, like PRK-4's panel.

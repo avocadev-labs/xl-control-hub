@@ -362,3 +362,47 @@ fn vcf_lock_on_an_off_step_is_reset() {
     assert_eq!(reqs[0], json!({"type": "step", "voice": 1, "step": 3, "on": false}));
     assert_eq!(reqs.len(), 2, "{reqs:?}");
 }
+
+#[test]
+fn second_step_tapped_after_a_turn_toggles() {
+    // #5: hold A, turn, tap B (A still held): B's hold saw no gesture, so it toggles; A does not.
+    let (mut p, bridge, _) = profile(true);
+    p.handle(SEQ, &InputEvent::Pressed(btn(0)));
+    p.handle(SEQ, &turn(0, 0, 1));
+    bridge.borrow_mut().take_requests();
+    tap(&mut p, 5);
+    assert_eq!(bridge.borrow_mut().take_requests(), vec![json!({"type": "step", "voice": 1, "step": 6, "on": true})]);
+    p.handle(SEQ, &InputEvent::Released(btn(0)));
+    assert!(bridge.borrow_mut().take_requests().is_empty(), "A was turned: no toggle");
+}
+
+#[test]
+fn step_held_through_a_turn_never_toggles() {
+    // H16 rule kept: press A, press B, turn, release both: no toggle.
+    let (mut p, bridge, _) = profile(true);
+    p.handle(SEQ, &InputEvent::Pressed(btn(0)));
+    p.handle(SEQ, &InputEvent::Pressed(btn(5)));
+    p.handle(SEQ, &turn(0, 0, 1));
+    bridge.borrow_mut().take_requests();
+    p.handle(SEQ, &InputEvent::Released(btn(5)));
+    p.handle(SEQ, &InputEvent::Released(btn(0)));
+    assert!(bridge.borrow_mut().take_requests().is_empty());
+}
+
+#[test]
+fn fast_pad_hits_keep_the_row_through_the_first_echo() {
+    // #6: two pad hits before PRK-4 echoes the first; that echo must not revert the second.
+    let (mut p, bridge, now) = profile(true);
+    playhead(&mut p, &bridge, now, [2, -1, -1, -1]);
+    arm(&mut p);
+    press(&mut p, btn(0));
+    playhead(&mut p, &bridge, now, [3, -1, -1, -1]);
+    press(&mut p, btn(0));
+    bridge.borrow_mut().take_requests();
+    let mut steps: Vec<Value> = (0..16).map(|_| step_json(false, false)).collect();
+    steps[2] = step_json(true, false);
+    bridge.borrow_mut().push(pattern(1, steps));
+    p.tick(now);
+    press(&mut p, btn(8)); // accent pad, playhead still on step 4: already on, left alone
+    assert_eq!(bridge.borrow_mut().take_requests(), vec![json!({"type": "trig", "voice": 1, "velocity": 1.0})]);
+}

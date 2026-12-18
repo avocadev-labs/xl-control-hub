@@ -65,11 +65,20 @@ pub struct LinkService {
 impl LinkService {
     /// Starts the link thread watching `dir`.
     pub fn start(dir: PathBuf) -> std::io::Result<Self> {
+        Self::start_queued(LinkManager::new(dir), Vec::new())
+    }
+
+    /// Starts the link thread on `link` with `queued` already in its inbox, so the first loop
+    /// drains them as one batch (tests use this to make batch ordering deterministic).
+    /// - `link`: the manager the thread owns (it may have scanned already).
+    /// - `queued`: commands handed to the thread before it starts.
+    pub fn start_queued(link: LinkManager, queued: Vec<Command>) -> std::io::Result<Self> {
         let (commands, inbox) = mpsc::channel();
         let (outbox, updates) = mpsc::channel();
-        let thread = std::thread::Builder::new()
-            .name("xlch-link".into())
-            .spawn(move || run(LinkManager::new(dir), &inbox, &outbox))?;
+        for command in queued {
+            let _ = commands.send(command);
+        }
+        let thread = std::thread::Builder::new().name("xlch-link".into()).spawn(move || run(link, &inbox, &outbox))?;
         Ok(Self { commands: Some(commands), updates, thread: Some(thread) })
     }
 

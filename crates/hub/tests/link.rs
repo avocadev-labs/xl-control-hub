@@ -479,14 +479,36 @@ fn instance_crashed_inside_a_running_daw_is_forgotten_after_a_failed_reconnect()
 }
 
 #[test]
+fn instance_dropped_after_a_refused_reconnect_is_listed_again_once_it_answers() {
+    let dir = temp_dir("crashback");
+    let k = key(1);
+    let (path, thread) = crashing_prk4(&dir, &k, 2);
+    let mut link = LinkManager::new(dir.clone());
+    let mut at = Instant::now();
+    link.tick(at);
+    assert!(link.pick(&k));
+    thread.join().expect("crashed");
+    assert!(link.request(&json!({"type": "get", "id": "tune_1"})).is_err(), "crashed mid-session");
+    scan(&mut link, &mut at);
+    assert!(link.instances().is_empty(), "refused reconnect drops it from the list");
+    std::fs::remove_file(&path).expect("old socket");
+    let (_path, _thread) = fake_prk4(&dir, &k, None);
+    scan(&mut link, &mut at);
+    assert_eq!(link.instances().len(), 1, "listed again once its socket answers");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn reply_in_the_same_batch_as_a_pick_follows_connected() {
     let dir = temp_dir("pickbatch");
     let k = key(1);
     let (_path, _thread) = fake_prk4(&dir, &k, None);
-    let service = LinkService::start(dir.clone()).expect("start");
-    assert!(wait_for(&service, |u| matches!(u, LinkUpdate::Instances { list, .. } if !list.is_empty())).is_some());
-    service.pick(&k);
-    service.request(json!({"type": "get", "id": "tune_1"}));
+    let mut link = LinkManager::new(dir.clone());
+    link.tick(Instant::now());
+    // Both commands sit in the inbox before the thread starts, so its first loop drains them as
+    // one batch: the Pick connects and the get replies in that same batch.
+    let queued = vec![Command::Pick(k.clone()), Command::Request(json!({"type": "get", "id": "tune_1"}))];
+    let service = LinkService::start_queued(link, queued).expect("start");
     let deadline = Instant::now() + Duration::from_secs(2);
     let mut seen = Vec::new();
     while Instant::now() < deadline

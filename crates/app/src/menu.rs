@@ -1,6 +1,8 @@
 //! The status item menu as plain data (built from the latest snapshot), so it is tested without
 //! AppKit. `main.rs` turns it into a native menu and rebuilds it only when it changes.
 
+use std::collections::HashSet;
+
 use serde_json::Value;
 
 use crate::prk4_app;
@@ -49,6 +51,18 @@ pub fn entries(snapshot: Option<&Value>, stopped: Option<&str>, standalone: &dyn
 /// The link keys of the PRK-4 instances `snapshot` lists.
 pub fn prk4_keys(snapshot: Option<&Value>) -> Vec<String> {
     choice_ids(snapshot).filter_map(prk4_key).map(str::to_owned).collect()
+}
+
+/// `snapshot` without the PRK-4 instances of `pids` (held back while their process lookup runs).
+pub fn without_pids(snapshot: &Value, pids: &HashSet<u32>) -> Value {
+    let mut snapshot = snapshot.clone();
+    if let Some(choices) = snapshot.get_mut("choices").and_then(Value::as_array_mut) {
+        choices.retain(|c| {
+            let pid = c.get("id").and_then(Value::as_str).and_then(prk4_key).and_then(prk4_app::key_pid);
+            !pid.is_some_and(|pid| pids.contains(&pid))
+        });
+    }
+    snapshot
 }
 
 /// The pids of the PRK-4 instances `snapshot` lists.

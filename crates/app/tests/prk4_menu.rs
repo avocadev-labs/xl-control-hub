@@ -1,11 +1,12 @@
 //! The always-present "PRK-4" menu entry and the launch-then-pick logic, with a fake system.
 
-use std::sync::Mutex;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::json;
 use xl_control_hub_app::menu::{self, Entry};
-use xl_control_hub_app::prk4_app::{self, LaunchOutcome, System, launch_then_link};
+use xl_control_hub_app::prk4_app::{self, AppWorker, LaunchOutcome, System, launch_then_link, linked_pick};
 
 const STANDALONE: &str = "/Applications/PRK-4.app";
 const LIVE: &str = "/Applications/Ableton Live 12 Suite.app";
@@ -85,12 +86,12 @@ struct Fake {
 }
 
 impl System for Fake {
-    fn app_bundle(&self, pid: u32) -> Option<String> {
-        match pid {
+    fn app_bundle(&self, pid: u32) -> Result<Option<String>, String> {
+        Ok(match pid {
             7 => Some(LIVE.into()),
             9 => Some(STANDALONE.into()),
             _ => None,
-        }
+        })
     }
     fn launch(&self) -> Result<(), String> {
         self.calls.lock().unwrap().push("launch".into());
@@ -134,4 +135,54 @@ fn never_linking_or_failing_to_launch_reports_and_picks_nothing() {
     let failing = Fake { launch_fails: true, ..Fake::default() };
     let outcome = launch_then_link(&failing, &linked, Duration::from_secs(5), FAST);
     assert!(matches!(outcome, LaunchOutcome::Failed(ref why) if why.contains("did not start")), "{outcome:?}");
+}
+
+#[test]
+fn a_pick_made_during_the_launch_wait_is_not_overwritten() {
+    let linked = LaunchOutcome::Linked("9-1".into());
+    assert_eq!(linked_pick(&linked, 3, 3), Some("9-1"));
+    // click at generation 3, the user then picks another instrument (generation 4), then the link arrives
+    assert_eq!(linked_pick(&linked, 3, 4), None);
+    assert_eq!(linked_pick(&LaunchOutcome::Failed("x".into()), 3, 3), None);
+}
+
+/// pid 9's first lookup fails, later ones succeed.
+struct FlakyPs(Mutex<u32>);
+
+impl System for FlakyPs {
+    fn app_bundle(&self, _pid: u32) -> Result<Option<String>, String> {
+        let mut calls = self.0.lock().unwrap();
+        *calls += 1;
+        if *calls == 1 { Err("ps: spawn failed".into()) } else { Ok(Some(STANDALONE.into())) }
+    }
+    fn launch(&self) -> Result<(), String> {
+        Ok(())
+    }
+    fn activate(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_failed_lookup_is_retried_and_a_new_pid_is_held_back_until_answered() {
+    let worker = AppWorker::new(Arc::new(FlakyPs(Mutex::new(0))));
+    let first = worker.standalone_pids(&[9]);
+    assert_eq!(first.pending, HashSet::from([9]), "the new pid is held back, not listed as a plugin");
+    assert!(first.found.is_empty());
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let now = worker.standalone_pids(&[9]);
+        if now.found.contains(&9) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "the failed lookup was never retried");
+        std::thread::sleep(FAST);
+    }
+}
+
+#[test]
+fn pending_pids_are_left_out_of_the_menu_snapshot() {
+    let snap = snapshot(&[("7-1", "a"), ("9-1", "b")], "auto");
+    let held = menu::without_pids(&snap, &HashSet::from([9]));
+    assert_eq!(menu::prk4_pids(Some(&held)), vec![7]);
 }

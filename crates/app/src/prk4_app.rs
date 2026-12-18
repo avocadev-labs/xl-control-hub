@@ -21,8 +21,9 @@ pub const LINK_POLL: Duration = Duration::from_millis(200);
 
 /// What the operating system does for us (a trait so tests run without launching anything).
 pub trait System: Send + Sync + 'static {
-    /// The `.app` bundle path the process `pid` runs from, `None` if unknown.
-    fn app_bundle(&self, pid: u32) -> Option<String>;
+    /// The `.app` bundle path the process `pid` runs from: `Ok(None)` when it has none, `Err` when
+    /// the lookup itself failed (worth retrying).
+    fn app_bundle(&self, pid: u32) -> Result<Option<String>, String>;
     /// Launches PRK-4 by bundle id.
     fn launch(&self) -> Result<(), String>;
     /// Brings the app at `bundle` to the front.
@@ -33,9 +34,12 @@ pub trait System: Send + Sync + 'static {
 pub struct MacSystem;
 
 impl System for MacSystem {
-    fn app_bundle(&self, pid: u32) -> Option<String> {
-        let out = Command::new("/bin/ps").args(["-o", "comm=", "-p", &pid.to_string()]).output().ok()?;
-        bundle_of(String::from_utf8_lossy(&out.stdout).trim()).map(str::to_owned)
+    fn app_bundle(&self, pid: u32) -> Result<Option<String>, String> {
+        let out = Command::new("/bin/ps")
+            .args(["-o", "comm=", "-p", &pid.to_string()])
+            .output()
+            .map_err(|e| format!("ps: {e}"))?;
+        Ok(bundle_of(String::from_utf8_lossy(&out.stdout).trim()).map(str::to_owned))
     }
 
     fn launch(&self) -> Result<(), String> {
@@ -76,6 +80,15 @@ pub enum LaunchOutcome {
     Failed(String),
 }
 
+/// The key to pick when a launch finished, or `None` when the user picked something themselves
+/// since the click (`clicked` and `now` are user-pick generations): their choice wins.
+pub fn linked_pick(outcome: &LaunchOutcome, clicked: u64, now: u64) -> Option<&str> {
+    match outcome {
+        LaunchOutcome::Linked(key) if clicked == now => Some(key),
+        _ => None,
+    }
+}
+
 /// Picks the running standalone, or launches PRK-4 and waits up to `timeout` for it to link.
 /// `linked` lists the current link keys. The app is activated once it is known.
 pub fn launch_then_link(
@@ -106,14 +119,32 @@ pub fn launch_then_link(
 }
 
 fn standalone_bundle(system: &dyn System, key: &str) -> Option<String> {
-    key_pid(key).and_then(|pid| system.app_bundle(pid)).filter(|b| is_standalone(b))
+    key_pid(key).and_then(|pid| system.app_bundle(pid).ok().flatten()).filter(|b| is_standalone(b))
+}
+
+/// Where one pid's bundle lookup stands.
+enum Lookup {
+    /// Running; `first` is the pid's first attempt (its entry is held back from the menu).
+    Pending { first: bool },
+    /// The lookup failed; retried on the next refresh, meanwhile listed as a plugin.
+    Failed,
+    /// Answered: the bundle, or none.
+    Known(Option<String>),
+}
+
+/// What [`AppWorker::standalone_pids`] knows about the linked pids.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Standalones {
+    /// Pids known to be the standalone app.
+    pub found: HashSet<u32>,
+    /// Pids whose first lookup is still running: hold them out of the menu for now.
+    pub pending: HashSet<u32>,
 }
 
 /// Runs the lookups, launches and activations on short-lived threads; caches each pid's bundle.
 pub struct AppWorker {
     system: Arc<dyn System>,
-    /// pid → bundle; `None` while the lookup runs or when the process has no bundle.
-    bundles: Arc<Mutex<HashMap<u32, Option<String>>>>,
+    bundles: Arc<Mutex<HashMap<u32, Lookup>>>,
     launching: Arc<AtomicBool>,
 }
 
@@ -123,39 +154,50 @@ impl AppWorker {
         Self { system, bundles: Arc::default(), launching: Arc::default() }
     }
 
-    /// The pids among `pids` known to be the standalone app; unknown ones are looked up in the
-    /// background (they count as plugin instances until the answer arrives).
-    pub fn standalone_pids(&self, pids: &[u32]) -> HashSet<u32> {
+    /// Which of `pids` are the standalone app; unknown ones are looked up in the background and
+    /// held back (`pending`) until the answer arrives. A failed lookup is retried on the next call,
+    /// and that pid counts as a plugin instance meanwhile.
+    pub fn standalone_pids(&self, pids: &[u32]) -> Standalones {
         let mut bundles = self.bundles.lock().unwrap_or_else(PoisonError::into_inner);
         bundles.retain(|pid, _| pids.contains(pid));
-        let mut found = HashSet::new();
+        let mut result = Standalones::default();
         for &pid in pids {
             match bundles.get(&pid) {
-                Some(bundle) => {
+                Some(Lookup::Known(bundle)) => {
                     if bundle.as_deref().is_some_and(is_standalone) {
-                        found.insert(pid);
+                        result.found.insert(pid);
                     }
+                    continue;
                 }
+                Some(Lookup::Pending { first: true }) => {
+                    result.pending.insert(pid);
+                    continue;
+                }
+                Some(Lookup::Pending { first: false }) => continue,
+                Some(Lookup::Failed) => bundles.insert(pid, Lookup::Pending { first: false }),
                 None => {
-                    bundles.insert(pid, None);
-                    self.spawn("hub-prk4-lookup", {
-                        let (system, cache) = (Arc::clone(&self.system), Arc::clone(&self.bundles));
-                        move || {
-                            let bundle = system.app_bundle(pid);
-                            cache.lock().unwrap_or_else(PoisonError::into_inner).insert(pid, bundle);
-                        }
-                    });
+                    result.pending.insert(pid);
+                    bundles.insert(pid, Lookup::Pending { first: true })
                 }
-            }
+            };
+            self.spawn_lookup(pid);
         }
-        found
+        result
+    }
+
+    fn spawn_lookup(&self, pid: u32) {
+        let (system, cache) = (Arc::clone(&self.system), Arc::clone(&self.bundles));
+        self.spawn("hub-prk4-lookup", move || {
+            let lookup = system.app_bundle(pid).map_or(Lookup::Failed, Lookup::Known);
+            cache.lock().unwrap_or_else(PoisonError::into_inner).insert(pid, lookup);
+        });
     }
 
     /// Brings the app that runs `pid` to the front: the standalone, or a plugin's host.
     pub fn activate(&self, pid: u32) {
         let system = Arc::clone(&self.system);
         self.spawn("hub-prk4-activate", move || {
-            let result = system.app_bundle(pid).ok_or_else(|| format!("no app for pid {pid}"));
+            let result = system.app_bundle(pid).and_then(|b| b.ok_or_else(|| format!("no app for pid {pid}")));
             if let Err(e) = result.and_then(|bundle| system.activate(&bundle)) {
                 eprintln!("xl-control-hub-app: not brought to front: {e}");
             }

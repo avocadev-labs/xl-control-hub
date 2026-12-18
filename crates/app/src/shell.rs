@@ -97,6 +97,9 @@ struct Shell {
     import: ImportGate,
     /// Launches and activates PRK-4 off the main thread.
     apps: Option<AppWorker>,
+    /// Counts the user's own picks; a launch only picks if none happened since its click.
+    user_picks: u64,
+    launch_clicked: u64,
 }
 
 impl Shell {
@@ -124,9 +127,9 @@ impl Shell {
                 shared.stop("the session thread ended");
             }
             let snapshot = shared.snapshot();
-            let standalone =
-                self.apps.as_ref().map(|a| a.standalone_pids(&menu::prk4_pids(snapshot))).unwrap_or_default();
-            (menu::entries(snapshot, shared.stopped(), &|pid| standalone.contains(&pid)), shared.window_json())
+            let known = self.apps.as_ref().map(|a| a.standalone_pids(&menu::prk4_pids(snapshot))).unwrap_or_default();
+            let visible = snapshot.map(|s| menu::without_pids(s, &known.pending));
+            (menu::entries(visible.as_ref(), shared.stopped(), &|pid| known.found.contains(&pid)), shared.window_json())
         };
         if entries != self.menu {
             if let Some(tray) = self.tray.as_ref() {
@@ -156,7 +159,7 @@ impl Shell {
                     {
                         apps.activate(pid);
                     }
-                    self.send(Command::Pick(pick));
+                    self.user_pick(pick);
                 }
                 Some(Err(e)) => self.error(&format!("menu: {e}")),
                 None => {}
@@ -166,7 +169,7 @@ impl Shell {
 
     fn ipc(&mut self, body: &str) {
         match ipc::parse(body) {
-            Ok(Request::Pick(pick)) => self.send(Command::Pick(pick)),
+            Ok(Request::Pick(pick)) => self.user_pick(pick),
             Ok(Request::RestoreDefaultsRequest) => self.restore.request(Instant::now()),
             Ok(Request::RestoreDefaults) if self.restore.confirm(Instant::now()) => self.send(Command::RestoreDefaults),
             Ok(Request::RestoreDefaults) => self.error("restore defaults rejected: not requested first"),
@@ -175,7 +178,7 @@ impl Shell {
             Ok(Request::ImportApply) => match self.import.confirm() {
                 Some(new) => match settings::apply(&self.dir, &new) {
                     Ok(()) => {
-                        self.send(Command::Pick(new.choice));
+                        self.user_pick(new.choice);
                         if new.macros.is_some() {
                             self.send(Command::ReloadMacros);
                         }
@@ -217,6 +220,7 @@ impl Shell {
         let shared = Arc::clone(&hub.shared);
         let linked = move || menu::prk4_keys(hub_thread::lock(&shared).snapshot());
         let proxy = self.proxy.clone();
+        let clicked = self.user_picks;
         let started = self.apps.as_ref().is_some_and(|a| {
             a.launch(linked, move |outcome| {
                 if let Some(proxy) = proxy {
@@ -225,14 +229,25 @@ impl Shell {
             })
         });
         if started {
-            self.status("starting PRK-4…");
+            self.launch_clicked = clicked;
         }
+        self.status("starting PRK-4…");
+    }
+
+    /// A pick the user made (menu, window or import): it also overrides a pending launch's pick.
+    fn user_pick(&mut self, pick: Option<Target>) {
+        self.user_picks += 1;
+        self.send(Command::Pick(pick));
     }
 
     /// The launch worker finished: pick the linked standalone, or say why not (choice unchanged).
     fn launch_done(&mut self, outcome: LaunchOutcome) {
         match outcome {
-            LaunchOutcome::Linked(key) => self.send(Command::Pick(Some(Target::Prk4(key)))),
+            LaunchOutcome::Linked(_) => {
+                if let Some(key) = prk4_app::linked_pick(&outcome, self.launch_clicked, self.user_picks) {
+                    self.send(Command::Pick(Some(Target::Prk4(key.to_owned()))));
+                }
+            }
             LaunchOutcome::Failed(why) => self.status(&why),
         }
     }

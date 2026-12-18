@@ -39,7 +39,7 @@ impl Entry {
 
     /// AVOCADO DRUMS (listed only while its link is up).
     pub fn drums() -> Self {
-        Self::new(Target::Drums, "AVOCADO DRUMS")
+        Self::new(Target::Drums, "LAUNCHCONTROL DRUMS")
     }
 
     /// Ableton Live or Generic MIDI.

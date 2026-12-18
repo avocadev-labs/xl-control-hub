@@ -39,7 +39,7 @@ fn lists_instances_drums_then_handbacks() {
         .into_iter()
         .map(|e| e.label)
         .collect();
-    assert_eq!(labels, ["PRK-4 \"Drums A\"", "PRK-4 pid 42", "AVOCADO DRUMS", "ABLETON LIVE", "GENERIC MIDI"]);
+    assert_eq!(labels, ["PRK-4 \"Drums A\"", "PRK-4 pid 42", "LAUNCHCONTROL DRUMS", "ABLETON LIVE", "GENERIC MIDI"]);
     let without_drums = picker::entries(&[], false);
     assert_eq!(without_drums.len(), 2, "AVOCADO DRUMS is listed only while its link is up");
 }

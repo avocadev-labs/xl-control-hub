@@ -201,3 +201,47 @@ fn refused_voiceless_offset_rolls_back() {
     profile.tick(now);
     assert!(profile.leds(PERFORM).contains(&(reset_all_button(), VOICE_COLOURS[0].scaled(0.2))), "rolled back");
 }
+
+fn kit_status(bridge: &SharedBridge, bpm: f64, playing: bool, kit: Value) {
+    bridge
+        .borrow_mut()
+        .push(json!({"type": "status", "bpm": bpm, "playing": playing, "clock": "internal", "kit": kit}));
+}
+
+#[test]
+fn home_line_shows_the_kit_number_name_and_modified_star() {
+    let (mut profile, bridge, now) = linked(SOUND, [0.0; 8]);
+    let mut line = |bpm: f64, playing: bool, kit: Value| {
+        kit_status(&bridge, bpm, playing, kit);
+        profile.tick(now);
+        profile.screen(SOUND).lines()[2].clone()
+    };
+    assert_eq!(line(138.0, false, json!({"name": "Big Room", "number": 1, "modified": false})), "138 BPM | KIT 01");
+    assert_eq!(line(138.0, true, json!({"name": "Big Room", "number": 12, "modified": true})), "138 BPM > | KIT 12*");
+    assert_eq!(line(120.0, false, json!({"name": "Dusty", "number": null, "modified": false})), "120 BPM | DUSTY");
+    assert_eq!(
+        line(120.0, true, json!({"name": "Industrial Warehouse", "number": null, "modified": true})),
+        "120 BPM > | INDUSTRI*"
+    );
+    assert_eq!(line(120.0, true, Value::Null), "120 BPM >");
+    for case in ["138 BPM | KIT 01", "138 BPM > | KIT 12*", "120 BPM > | INDUSTRI*"] {
+        assert!(case.chars().count() <= xl_control_hub::prk4::status::LINE_CHARS);
+    }
+}
+
+#[test]
+fn status_without_a_kit_field_still_shows_tempo() {
+    let (mut profile, bridge, now) = linked(SOUND, [0.0; 8]);
+    status(&bridge, json!(90.0), true);
+    profile.tick(now);
+    assert_eq!(profile.screen(SOUND).lines()[2], "90 BPM >");
+}
+
+#[test]
+fn malformed_or_nameless_kit_is_left_out() {
+    use xl_control_hub::prk4::status::{info, parse};
+    let line = |kit: Value| info(&parse(&json!({"bpm": 138.0, "playing": false, "kit": kit})).expect("status"));
+    assert_eq!(line(json!({"number": 3})), "138 BPM");
+    assert_eq!(line(json!({"name": "  ", "number": null, "modified": true})), "138 BPM");
+    assert_eq!(line(json!({"name": "Slot", "number": 99, "modified": false})), "138 BPM | SLOT");
+}

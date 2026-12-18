@@ -44,8 +44,8 @@ automation and preset loads update LEDs, the OLED and fader targets. Nothing is 
 Stepped params (ALGO, MODE, VCF) step through PRK-4's `steps` (positions = steps + 1) and wrap at
 the ends: forward from the last position goes to the first, SHIFT back from the first to the last.
 OLED (H12): home screen `PRK-4` / `01 SOUND` / info line (`NO LINK` until PRK-4 sent its params,
-then `V1  V2  V3  V4` with muted voices as `--`; on SEQ the SEQ status). BPM and kit are not on the
-link yet, so they are not shown. Page entry pops up `PAGE n/7` for 1 s. Touching or moving a control
+then `V1  V2  V3  V4` with muted voices as `--`; on SEQ the SEQ status). On the voice pages the info
+line is PRK-4's `status` line (below). Page entry pops up `PAGE n/7` for 1 s. Touching or moving a control
 shows `V1 KICK` (V2 TOM, V3 SNARE, V4 HAT; `GLOBAL` for global params), the parameter and PRK-4's
 `text`; it stays while touched and for 1.5 s after release or the last move, then home returns.
 OLED graphics (H17): continuous values get a bar under the value, the VCF type an LP/BP/HP icon,
@@ -293,8 +293,9 @@ MUTE all / Unmute stay dark until PRK-4 sent `mutes` and revert like any mute (`
 | SHIFT + Play | `tap` | tap tempo (standalone; same `HOST TRANSPORT` in a host) |
 
 On PERFORM, Play and SHIFT + Play stay the scene store/clear (H15b). Home screen of the voice pages:
-`138 BPM >` from `status` (`>` = playing, `--` without a tempo) above the mute strip; no kit name
-(PRK-4 sends none).
+`138 BPM > | KIT 01*` from `status` (`>` = playing, `--` without a tempo; `KIT nn` for panel slots
+1..16, else the kit name in capitals cut to fit 21 characters; `*` = modified; no kit part when
+PRK-4 sends `kit: null` or no `kit`), the same line on the graphics and text-fallback screens.
 
 ## Instrument picker (any profile)
 

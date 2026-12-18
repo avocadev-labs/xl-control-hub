@@ -251,3 +251,4 @@
     THROW now defaults to V1/V3 send + BBD feedback + master send. ASSIGN still picks destinations
     by touching voice knobs only, so a global destination comes from the defaults or a settings file.
 22. **MIXER faders match SOUND (2026-12-17).** Left fader = VOLUME (`level`), right = FX SEND (`send`) on every voice, so the hands never learn two layouts; only ENGINE differs (CRUSH/RING).
+23. **Link fixes #1-#3 (2026-12-18).** A picked PRK-4 instance whose socket refuses a reconnect while its pid still runs (plugin crashed in a live DAW) is dropped from the list; the file stays (stale rule) and is re-probed as new each scan. A PRK-4 `preset` event drops sets queued in the bridge before it. The link thread sends `Connected` right after a Pick, before later commands' replies in the same batch.

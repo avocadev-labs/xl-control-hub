@@ -344,7 +344,11 @@ impl Prk4Profile {
                 self.mutes.end_solo();
                 // PRK-4 sends no `changed` for a preset load, so pending sets must not mask its values.
                 self.pending.clear();
-                self.bridge.borrow_mut().relist = true;
+                let mut bridge = self.bridge.borrow_mut();
+                // Sets queued before the load would overwrite the preset's values (#2).
+                bridge.sets.clear();
+                bridge.relist = true;
+                drop(bridge);
                 // New values: shadows from the old preset would jump them.
                 self.all.reset();
                 self.all_screen = None;

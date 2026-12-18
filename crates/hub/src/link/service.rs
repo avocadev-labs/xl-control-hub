@@ -122,7 +122,13 @@ fn run(mut link: LinkManager, inbox: &Receiver<Command>, outbox: &Sender<LinkUpd
         };
         let batch: Vec<Command> = first.into_iter().chain(inbox.try_iter()).collect();
         for command in coalesce(batch) {
+            let pick = matches!(command, Command::Pick(_));
             execute(&mut link, command, outbox);
+            // Announce a picked connection before any later command's reply, or the profile's
+            // reconnected() would clear that reply (#3).
+            if pick {
+                announce_new_connection(&mut link, &mut seen_generation, outbox);
+            }
         }
         // Tick on time even under steady command traffic (knob turns), so rescans and
         // reconnects are never starved.
@@ -131,12 +137,7 @@ fn run(mut link: LinkManager, inbox: &Receiver<Command>, outbox: &Sender<LinkUpd
             link.tick(now);
             last_tick = Some(now);
         }
-        // A new generation means a new connection (a reconnect, or a pick that swapped instances
-        // without the client ever being absent between loops).
-        if link.client().is_some() && link.generation() != seen_generation {
-            seen_generation = link.generation();
-            on_connect(&mut link, outbox);
-        }
+        announce_new_connection(&mut link, &mut seen_generation, outbox);
         for event in link.events() {
             let _ = outbox.send(LinkUpdate::Event(event));
         }
@@ -175,6 +176,15 @@ fn execute(link: &mut LinkManager, command: Command, outbox: &Sender<LinkUpdate>
             };
             let _ = outbox.send(LinkUpdate::Status(format!("link: set {id}: {failure}")));
         }
+    }
+}
+
+/// A new generation means a new connection (a reconnect, or a pick that swapped instances
+/// without the client ever being absent between loops).
+fn announce_new_connection(link: &mut LinkManager, seen_generation: &mut u64, outbox: &Sender<LinkUpdate>) {
+    if link.client().is_some() && link.generation() != *seen_generation {
+        *seen_generation = link.generation();
+        on_connect(link, outbox);
     }
 }
 

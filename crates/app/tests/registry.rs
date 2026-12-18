@@ -2,6 +2,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use xl_control_hub_app::registry::{self, Link, Registry};
@@ -99,4 +101,67 @@ fn a_new_install_shows_up_on_the_next_poll() {
     let names: Vec<String> = registry.apps().into_iter().map(|a| a.name).collect();
     assert_eq!(names, ["PRK-4", "ZED"]);
     let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn an_app_with_no_plist_yet_is_picked_up_by_a_later_poll() {
+    let root = temp_root("halfcopy");
+    fs::create_dir_all(root.join("ZED.app/Contents")).unwrap();
+    let mut registry = Registry::new(vec![root.clone()]);
+    let start = Instant::now();
+    settle(&mut registry, start);
+    assert_eq!(registry.apps(), vec![registry::prk4_fallback()]);
+    // The install finishes inside the bundle: the Applications folder's mtime does not move.
+    fake_app(&root, "ZED.app", "com.avocado.zed", Some(("ZED", "prk4-socket")));
+    settle(&mut registry, start + registry::POLL);
+    let names: Vec<String> = registry.apps().into_iter().map(|a| a.name).collect();
+    assert_eq!(names, ["PRK-4", "ZED"]);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn rescans_for_a_half_installed_app_are_bounded() {
+    let root = temp_root("halfcopy-bounded");
+    fs::create_dir_all(root.join("ZED.app/Contents")).unwrap();
+    let mut registry = Registry::new(vec![root.clone()]);
+    let start = Instant::now();
+    settle(&mut registry, start);
+    for n in 1..=u32::from(registry::MAX_RETRIES) {
+        settle(&mut registry, start + registry::POLL * n);
+    }
+    fake_app(&root, "ZED.app", "com.avocado.zed", Some(("ZED", "prk4-socket")));
+    settle(&mut registry, start + registry::POLL * 10);
+    assert_eq!(registry.apps(), vec![registry::prk4_fallback()], "retries used up, no further scan");
+    let _ = fs::remove_dir_all(root);
+}
+
+static PANIC_SCANS: AtomicUsize = AtomicUsize::new(0);
+
+fn panicking_scan(_: &[PathBuf]) -> registry::Scan {
+    PANIC_SCANS.fetch_add(1, Ordering::SeqCst);
+    panic!("scan failed on purpose");
+}
+
+#[test]
+fn a_panicking_scan_does_not_stop_scanning_for_good() {
+    let root = temp_root("panic");
+    let mut registry = Registry::with_scanner(vec![root.clone()], panicking_scan);
+    let start = Instant::now();
+    settle(&mut registry, start);
+    assert!(!registry.scanning());
+    settle(&mut registry, start + registry::POLL);
+    assert_eq!(PANIC_SCANS.load(Ordering::SeqCst), 2, "the panic asked for a retry");
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_hung_child_is_killed_at_the_timeout() {
+    let began = Instant::now();
+    let mut sleeper = Command::new("/bin/sleep");
+    sleeper.arg("30");
+    assert_eq!(registry::stdout_within(sleeper, Duration::from_millis(200)), None);
+    assert!(began.elapsed() < Duration::from_secs(5), "took {:?}", began.elapsed());
+    let mut echo = Command::new("/bin/echo");
+    echo.arg("hi");
+    assert_eq!(registry::stdout_within(echo, Duration::from_secs(5)).as_deref(), Some("hi\n"));
 }

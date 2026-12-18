@@ -4,8 +4,9 @@
 //! the main thread only compares two directory mtimes now and then.
 
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -15,6 +16,10 @@ use std::time::{Duration, Instant, SystemTime};
 pub const MARKER_KEY: &str = "AvocadoHubInstrument";
 /// How often the Applications folders' mtimes are compared.
 pub const POLL: Duration = Duration::from_secs(5);
+/// Longest wait for one `plutil` call before the bundle is skipped.
+pub const PLUTIL_TIMEOUT: Duration = Duration::from_secs(2);
+/// Extra scans after one that met a half-installed bundle, one per poll.
+pub const MAX_RETRIES: u8 = 3;
 /// Longest accepted menu name.
 pub const MAX_NAME: usize = 40;
 
@@ -81,14 +86,29 @@ pub fn default_roots() -> Vec<PathBuf> {
     roots
 }
 
+/// What one scan found.
+#[derive(Debug, Default)]
+pub struct Scan {
+    pub apps: Vec<InstrumentApp>,
+    /// An `.app` had no readable Info.plist: probably an install still copying, so scan again soon.
+    pub incomplete: bool,
+}
+
 /// The marked apps directly inside `roots`, sorted by name; one per bundle id (earlier root wins).
 pub fn scan(roots: &[PathBuf]) -> Vec<InstrumentApp> {
+    scan_report(roots).apps
+}
+
+/// [`scan`] plus whether a bundle looked half-installed.
+pub fn scan_report(roots: &[PathBuf]) -> Scan {
+    let mut incomplete = false;
     let mut apps: Vec<InstrumentApp> = Vec::new();
     for root in roots {
         let Ok(dir) = fs::read_dir(root) else { continue };
         let mut bundles: Vec<PathBuf> =
             dir.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "app")).collect();
         bundles.sort();
+        incomplete |= bundles.iter().any(|b| fs::metadata(b.join("Contents/Info.plist")).is_err());
         for app in bundles.iter().filter_map(|b| read_app(b)) {
             if !apps.iter().any(|a| a.bundle_id == app.bundle_id) {
                 apps.push(app);
@@ -96,7 +116,7 @@ pub fn scan(roots: &[PathBuf]) -> Vec<InstrumentApp> {
         }
     }
     apps.sort_by(|a, b| a.name.cmp(&b.name));
-    apps
+    Scan { apps, incomplete }
 }
 
 /// The instrument declared by `bundle`'s Info.plist, or `None` (no marker, or an invalid one).
@@ -125,8 +145,53 @@ pub fn read_app(bundle: &Path) -> Option<InstrumentApp> {
 }
 
 fn plutil(plist: &Path, key: &str, format: &str) -> Option<String> {
-    let out = Command::new("/usr/bin/plutil").args(["-extract", key, format, "-o", "-"]).arg(plist).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    let mut command = Command::new("/usr/bin/plutil");
+    command.args(["-extract", key, format, "-o", "-"]).arg(plist);
+    stdout_within(command, PLUTIL_TIMEOUT)
+}
+
+/// The stdout of `command` if it succeeds within `timeout`; a slower child is killed and gives `None`.
+pub fn stdout_within(mut command: Command, timeout: Duration) -> Option<String> {
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let mut pipe = child.stdout.take()?;
+    // Read on a side thread so a full pipe cannot stall the child past the deadline.
+    let reader = thread::spawn(move || {
+        let mut out = String::new();
+        let mut raw = Vec::new();
+        if pipe.read_to_end(&mut raw).is_ok() {
+            out = String::from_utf8_lossy(&raw).into_owned();
+        }
+        out
+    });
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(5)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let out = reader.join().ok()?;
+    status.filter(|s| s.success()).map(|_| out)
+}
+
+/// Clears `scanning` when the worker ends, even by panic; a panic also asks for a retry.
+struct ScanGuard {
+    scanning: Arc<AtomicBool>,
+    incomplete: Arc<AtomicBool>,
+}
+
+impl Drop for ScanGuard {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            self.incomplete.store(true, Ordering::SeqCst);
+        }
+        self.scanning.store(false, Ordering::SeqCst);
+    }
 }
 
 /// The discovered apps, rescanned on a worker thread when an Applications folder's mtime changes
@@ -137,16 +202,35 @@ pub struct Registry {
     next_check: Option<Instant>,
     apps: Arc<Mutex<Vec<InstrumentApp>>>,
     scanning: Arc<AtomicBool>,
+    /// Set by the worker when the last scan met a half-installed bundle (or panicked).
+    incomplete: Arc<AtomicBool>,
+    retries_left: u8,
+    scanner: fn(&[PathBuf]) -> Scan,
 }
 
 impl Registry {
     /// A registry over `roots`; nothing is scanned until the first [`Registry::poll`].
     pub fn new(roots: Vec<PathBuf>) -> Self {
-        let stamps = vec![None; roots.len()];
-        Self { roots, stamps, next_check: None, apps: Arc::default(), scanning: Arc::default() }
+        Self::with_scanner(roots, scan_report)
     }
 
-    /// Starts a background scan when [`POLL`] has passed and a folder changed (always on the first call).
+    /// A registry with its own scan function (tests inject failures).
+    pub fn with_scanner(roots: Vec<PathBuf>, scanner: fn(&[PathBuf]) -> Scan) -> Self {
+        let stamps = vec![None; roots.len()];
+        Self {
+            roots,
+            stamps,
+            next_check: None,
+            apps: Arc::default(),
+            scanning: Arc::default(),
+            incomplete: Arc::default(),
+            retries_left: 0,
+            scanner,
+        }
+    }
+
+    /// Starts a background scan when [`POLL`] has passed and a folder changed (always on the first call),
+    /// or, up to [`MAX_RETRIES`] times, when the last scan saw a bundle still being installed.
     pub fn poll(&mut self, now: Instant) {
         if self.next_check.is_some_and(|at| now < at) || self.scanning.load(Ordering::SeqCst) {
             return;
@@ -154,16 +238,24 @@ impl Registry {
         self.next_check = Some(now + POLL);
         let stamps: Vec<Option<SystemTime>> =
             self.roots.iter().map(|r| fs::metadata(r).and_then(|m| m.modified()).ok()).collect();
-        if stamps == self.stamps && self.stamps.iter().any(Option::is_some) {
+        let changed = stamps != self.stamps || !self.stamps.iter().any(Option::is_some);
+        if changed {
+            self.retries_left = MAX_RETRIES;
+        } else if self.incomplete.load(Ordering::SeqCst) && self.retries_left > 0 {
+            self.retries_left -= 1;
+        } else {
             return;
         }
         self.stamps = stamps;
         self.scanning.store(true, Ordering::SeqCst);
-        let (roots, apps, scanning) = (self.roots.clone(), Arc::clone(&self.apps), Arc::clone(&self.scanning));
+        self.incomplete.store(false, Ordering::SeqCst);
+        let (roots, apps) = (self.roots.clone(), Arc::clone(&self.apps));
+        let guard = ScanGuard { scanning: Arc::clone(&self.scanning), incomplete: Arc::clone(&self.incomplete) };
+        let scanner = self.scanner;
         let spawned = thread::Builder::new().name("hub-app-scan".into()).spawn(move || {
-            let found = scan(&roots);
-            *apps.lock().unwrap_or_else(PoisonError::into_inner) = found;
-            scanning.store(false, Ordering::SeqCst);
+            let found = scanner(&roots);
+            *apps.lock().unwrap_or_else(PoisonError::into_inner) = found.apps;
+            guard.incomplete.store(found.incomplete, Ordering::SeqCst);
         });
         if let Err(e) = spawned {
             eprintln!("xl-control-hub-app: cannot start hub-app-scan: {e}");

@@ -1,0 +1,167 @@
+//! Instrument app discovery from a fake Applications folder, and the PRK-4 fallback.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use xl_control_hub_app::registry::{self, Link, Registry};
+
+fn temp_root(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("xlch-registry-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// A bundle `<root>/<folder>` whose Info.plist has `bundle_id` and, if given, the marker dict.
+fn fake_app(root: &Path, folder: &str, bundle_id: &str, marker: Option<(&str, &str)>) {
+    let contents = root.join(folder).join("Contents");
+    fs::create_dir_all(&contents).unwrap();
+    let marker = marker.map_or(String::new(), |(name, link)| {
+        format!(
+            "<key>AvocadoHubInstrument</key><dict><key>name</key><string>{name}</string>\
+             <key>link</key><string>{link}</string></dict>"
+        )
+    });
+    let plist = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
+         \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\
+         <key>CFBundleIdentifier</key><string>{bundle_id}</string>{marker}</dict></plist>\n"
+    );
+    fs::write(contents.join("Info.plist"), plist).unwrap();
+}
+
+#[test]
+fn finds_marked_apps_and_skips_the_rest() {
+    let root = temp_root("scan");
+    fake_app(&root, "PRK-4.app", "com.avocado.prk4", Some(("PRK-4", "prk4-socket")));
+    fake_app(&root, "TRI BASS.app", "com.avocado.tribass", Some(("TRI BASS", "prk4-socket")));
+    fake_app(&root, "Safari.app", "com.apple.Safari", None);
+    fake_app(&root, "Drums.app", "com.avocado.drums", Some(("DRUMS", "tcp")));
+    fake_app(&root, "Blank.app", "com.avocado.blank", Some(("  ", "prk4-socket")));
+    fake_app(&root, "NotAnApp", "com.avocado.folder", Some(("FOLDER", "prk4-socket")));
+    let apps = registry::scan(std::slice::from_ref(&root));
+    let names: Vec<&str> = apps.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(names, ["PRK-4", "TRI BASS"]);
+    assert_eq!(apps[1].bundle_id, "com.avocado.tribass");
+    assert_eq!(apps[1].bundle, root.join("TRI BASS.app"));
+    assert_eq!(apps[1].link, Link::Prk4Socket);
+    assert!(apps[1].matches("/elsewhere/TRI BASS.app"));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn the_same_bundle_id_in_two_folders_is_listed_once_first_folder_wins() {
+    let (system, user) = (temp_root("sys"), temp_root("user"));
+    fake_app(&system, "TRI BASS.app", "com.avocado.tribass", Some(("TRI BASS", "prk4-socket")));
+    fake_app(&user, "TRI BASS copy.app", "com.avocado.tribass", Some(("TRI BASS OLD", "prk4-socket")));
+    let apps = registry::scan(&[system.clone(), user.clone(), PathBuf::from("/nonexistent-xlch")]);
+    assert_eq!(apps.len(), 1);
+    assert_eq!(apps[0].bundle, system.join("TRI BASS.app"));
+    let _ = (fs::remove_dir_all(system), fs::remove_dir_all(user));
+}
+
+#[test]
+fn prk4_falls_back_until_a_marked_prk4_is_installed() {
+    let other = registry::scan(&[]);
+    assert_eq!(registry::with_fallback(other), vec![registry::prk4_fallback()]);
+    let root = temp_root("fallback");
+    fake_app(&root, "PRK-4.app", "com.avocado.prk4", Some(("PRK-4", "prk4-socket")));
+    fake_app(&root, "ZED.app", "com.avocado.zed", Some(("ZED", "prk4-socket")));
+    let apps = registry::with_fallback(registry::scan(std::slice::from_ref(&root)));
+    assert_eq!(apps.iter().filter(|a| a.bundle_id == registry::PRK4_BUNDLE_ID).count(), 1, "no duplicate PRK-4");
+    assert_eq!(apps[0].bundle, root.join("PRK-4.app"), "the installed copy replaces the fallback");
+    let _ = fs::remove_dir_all(root);
+}
+
+fn settle(registry: &mut Registry, now: Instant) {
+    registry.poll(now);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while registry.scanning() {
+        assert!(Instant::now() < deadline, "scan never finished");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn a_new_install_shows_up_on_the_next_poll() {
+    let root = temp_root("poll");
+    let mut registry = Registry::new(vec![root.clone()]);
+    let start = Instant::now();
+    settle(&mut registry, start);
+    assert_eq!(registry.apps(), vec![registry::prk4_fallback()]);
+    // mtime granularity: make sure the folder's stamp moves
+    std::thread::sleep(Duration::from_millis(20));
+    fake_app(&root, "ZED.app", "com.avocado.zed", Some(("ZED", "prk4-socket")));
+    settle(&mut registry, start + Duration::from_secs(1));
+    assert_eq!(registry.apps().len(), 1, "not rechecked before the poll interval");
+    settle(&mut registry, start + registry::POLL);
+    let names: Vec<String> = registry.apps().into_iter().map(|a| a.name).collect();
+    assert_eq!(names, ["PRK-4", "ZED"]);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn an_app_with_no_plist_yet_is_picked_up_by_a_later_poll() {
+    let root = temp_root("halfcopy");
+    fs::create_dir_all(root.join("ZED.app/Contents")).unwrap();
+    let mut registry = Registry::new(vec![root.clone()]);
+    let start = Instant::now();
+    settle(&mut registry, start);
+    assert_eq!(registry.apps(), vec![registry::prk4_fallback()]);
+    // The install finishes inside the bundle: the Applications folder's mtime does not move.
+    fake_app(&root, "ZED.app", "com.avocado.zed", Some(("ZED", "prk4-socket")));
+    settle(&mut registry, start + registry::POLL);
+    let names: Vec<String> = registry.apps().into_iter().map(|a| a.name).collect();
+    assert_eq!(names, ["PRK-4", "ZED"]);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn rescans_for_a_half_installed_app_are_bounded() {
+    let root = temp_root("halfcopy-bounded");
+    fs::create_dir_all(root.join("ZED.app/Contents")).unwrap();
+    let mut registry = Registry::new(vec![root.clone()]);
+    let start = Instant::now();
+    settle(&mut registry, start);
+    for n in 1..=u32::from(registry::MAX_RETRIES) {
+        settle(&mut registry, start + registry::POLL * n);
+    }
+    fake_app(&root, "ZED.app", "com.avocado.zed", Some(("ZED", "prk4-socket")));
+    settle(&mut registry, start + registry::POLL * 10);
+    assert_eq!(registry.apps(), vec![registry::prk4_fallback()], "retries used up, no further scan");
+    let _ = fs::remove_dir_all(root);
+}
+
+static PANIC_SCANS: AtomicUsize = AtomicUsize::new(0);
+
+fn panicking_scan(_: &[PathBuf]) -> registry::Scan {
+    PANIC_SCANS.fetch_add(1, Ordering::SeqCst);
+    panic!("scan failed on purpose");
+}
+
+#[test]
+fn a_panicking_scan_does_not_stop_scanning_for_good() {
+    let root = temp_root("panic");
+    let mut registry = Registry::with_scanner(vec![root.clone()], panicking_scan);
+    let start = Instant::now();
+    settle(&mut registry, start);
+    assert!(!registry.scanning());
+    settle(&mut registry, start + registry::POLL);
+    assert_eq!(PANIC_SCANS.load(Ordering::SeqCst), 2, "the panic asked for a retry");
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_hung_child_is_killed_at_the_timeout() {
+    let began = Instant::now();
+    let mut sleeper = Command::new("/bin/sleep");
+    sleeper.arg("30");
+    assert_eq!(registry::stdout_within(sleeper, Duration::from_millis(200)), None);
+    assert!(began.elapsed() < Duration::from_secs(5), "took {:?}", began.elapsed());
+    let mut echo = Command::new("/bin/echo");
+    echo.arg("hi");
+    assert_eq!(registry::stdout_within(echo, Duration::from_secs(5)).as_deref(), Some("hi\n"));
+}

@@ -1,7 +1,7 @@
 //! Which instrument apps the Instrument menu always lists: `.app` bundles in the Applications
 //! folders whose Info.plist carries the `AvocadoHubInstrument` marker (`docs/INSTRUMENT_APPS.md`),
 //! plus the built-in PRK-4 entry while no marked PRK-4 is installed. Scans run on a worker thread;
-//! the main thread only compares two directory mtimes now and then.
+//! the main thread only compares folder mtimes now and then.
 
 use std::fs;
 use std::io::Read;
@@ -20,6 +20,8 @@ pub const POLL: Duration = Duration::from_secs(5);
 pub const PLUTIL_TIMEOUT: Duration = Duration::from_secs(2);
 /// Extra scans after one that met a half-installed bundle, one per poll.
 pub const MAX_RETRIES: u8 = 3;
+/// Folder levels below an Applications root that are scanned (`/Applications/A/B/C/X.app` is the deepest).
+pub const MAX_DEPTH: usize = 3;
 /// Longest accepted menu name.
 pub const MAX_NAME: usize = 40;
 
@@ -47,16 +49,23 @@ pub struct InstrumentApp {
     pub name: String,
     /// `CFBundleIdentifier`: launch target and menu id.
     pub bundle_id: String,
-    /// The `.app` bundle; a linked pid whose app bundle has the same folder name is this app.
+    /// The `.app` bundle; a linked pid whose app bundle is at this path is this app.
     pub bundle: PathBuf,
     pub link: Link,
 }
 
 impl InstrumentApp {
-    /// True when `bundle` (a running process's `.app`) is this app.
+    /// True when `bundle` (a running process's `.app` path) is this app's bundle; the full path, so
+    /// same-named apps in two places are not mixed up. Both sides are compared resolved, since the OS
+    /// reports a pid's real path while a scan may have walked a symlinked root.
     pub fn matches(&self, bundle: &str) -> bool {
-        self.bundle.file_name().and_then(|n| n.to_str()).is_some_and(|name| bundle.rsplit('/').next() == Some(name))
+        resolved(&self.bundle) == resolved(Path::new(bundle))
     }
+}
+
+/// `path` with symlinks resolved, or `path` itself when it cannot be (missing, no permission).
+fn resolved(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// The hard-coded PRK-4 entry used until a PRK-4 with the marker is installed (DECISIONS #26).
@@ -94,7 +103,7 @@ pub struct Scan {
     pub incomplete: bool,
 }
 
-/// The marked apps directly inside `roots`, sorted by name; one per bundle id (earlier root wins).
+/// The marked apps inside `roots` and their plain subfolders (see [`bundles_and_folders`]), sorted by name; one per bundle id (earlier root wins).
 pub fn scan(roots: &[PathBuf]) -> Vec<InstrumentApp> {
     scan_report(roots).apps
 }
@@ -104,9 +113,7 @@ pub fn scan_report(roots: &[PathBuf]) -> Scan {
     let mut incomplete = false;
     let mut apps: Vec<InstrumentApp> = Vec::new();
     for root in roots {
-        let Ok(dir) = fs::read_dir(root) else { continue };
-        let mut bundles: Vec<PathBuf> =
-            dir.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "app")).collect();
+        let mut bundles = bundles_and_folders(root).0;
         bundles.sort();
         incomplete |= bundles.iter().any(|b| fs::metadata(b.join("Contents/Info.plist")).is_err());
         for app in bundles.iter().filter_map(|b| read_app(b)) {
@@ -119,8 +126,52 @@ pub fn scan_report(roots: &[PathBuf]) -> Scan {
     Scan { apps, incomplete }
 }
 
+/// The `.app` bundles under `root` and every folder scanned on the way (`root` included), down to
+/// [`MAX_DEPTH`] levels. Never descends into a bundle; hidden entries (an installer's `.X.new.app`
+/// temp copy) and symlinked folders (a link to `/` or `~`, or a loop, must not fan out) are skipped.
+pub fn bundles_and_folders(root: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let (mut bundles, mut folders) = (Vec::new(), vec![root.to_path_buf()]);
+    let mut level = vec![root.to_path_buf()];
+    for _ in 0..=MAX_DEPTH {
+        let mut next = Vec::new();
+        for dir in &level {
+            let Ok(entries) = fs::read_dir(dir) else { continue };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.file_name().and_then(|n| n.to_str()).is_none_or(|n| n.starts_with('.')) {
+                    continue;
+                }
+                if path.extension().is_some_and(|e| e == "app") {
+                    bundles.push(path);
+                } else if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                    next.push(path);
+                }
+            }
+        }
+        folders.extend(next.iter().cloned());
+        level = next;
+    }
+    (bundles, folders)
+}
+
+/// The mtime of every folder [`scan`] reads, in a stable order; any install or removal changes it.
+pub fn folder_stamps(roots: &[PathBuf]) -> Vec<(PathBuf, Option<SystemTime>)> {
+    let mut stamps: Vec<_> = roots
+        .iter()
+        .flat_map(|root| bundles_and_folders(root).1)
+        .map(|dir| {
+            let stamp = fs::metadata(&dir).and_then(|m| m.modified()).ok();
+            (dir, stamp)
+        })
+        .collect();
+    stamps.sort();
+    stamps
+}
+
 /// The instrument declared by `bundle`'s Info.plist, or `None` (no marker, or an invalid one).
 pub fn read_app(bundle: &Path) -> Option<InstrumentApp> {
+    let bundle = resolved(bundle);
+    let bundle = bundle.as_path();
     let plist = bundle.join("Contents/Info.plist");
     // Cheap pre-filter (XML and binary plists both store keys as ASCII): no `plutil` per app.
     let bytes = fs::read(&plist).ok()?;
@@ -194,11 +245,11 @@ impl Drop for ScanGuard {
     }
 }
 
-/// The discovered apps, rescanned on a worker thread when an Applications folder's mtime changes
+/// The discovered apps, rescanned on a worker thread when the mtime of any scanned folder changes
 /// (installs replace bundles with `rm` + `cp`, which touches the folder).
 pub struct Registry {
     roots: Vec<PathBuf>,
-    stamps: Vec<Option<SystemTime>>,
+    stamps: Vec<(PathBuf, Option<SystemTime>)>,
     next_check: Option<Instant>,
     apps: Arc<Mutex<Vec<InstrumentApp>>>,
     scanning: Arc<AtomicBool>,
@@ -216,10 +267,9 @@ impl Registry {
 
     /// A registry with its own scan function (tests inject failures).
     pub fn with_scanner(roots: Vec<PathBuf>, scanner: fn(&[PathBuf]) -> Scan) -> Self {
-        let stamps = vec![None; roots.len()];
         Self {
             roots,
-            stamps,
+            stamps: Vec::new(),
             next_check: None,
             apps: Arc::default(),
             scanning: Arc::default(),
@@ -236,9 +286,8 @@ impl Registry {
             return;
         }
         self.next_check = Some(now + POLL);
-        let stamps: Vec<Option<SystemTime>> =
-            self.roots.iter().map(|r| fs::metadata(r).and_then(|m| m.modified()).ok()).collect();
-        let changed = stamps != self.stamps || !self.stamps.iter().any(Option::is_some);
+        let stamps = folder_stamps(&self.roots);
+        let changed = stamps != self.stamps || !self.stamps.iter().any(|(_, t)| t.is_some());
         if changed {
             self.retries_left = MAX_RETRIES;
         } else if self.incomplete.load(Ordering::SeqCst) && self.retries_left > 0 {
@@ -260,7 +309,7 @@ impl Registry {
         if let Err(e) = spawned {
             eprintln!("xl-control-hub-app: cannot start hub-app-scan: {e}");
             self.scanning.store(false, Ordering::SeqCst);
-            self.stamps = vec![None; self.roots.len()];
+            self.stamps.clear();
         }
     }
 

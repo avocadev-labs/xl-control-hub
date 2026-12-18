@@ -288,3 +288,10 @@
     shows `EXT: SET BY HAND` and its LED is dimmed; sets still go out, because the mock-up has the Hub
     edit the Companion's patch sheet (the hardware's knobs are set by hand from it). Switch `steps` from
     the Companion = choice count (positions), unlike PRK-4's nih-plug step count.
+29. **Registry scans subfolders, matches by path (2026-12-19, closes #14).** Marked apps are found in
+    plain subfolders of `/Applications` and `~/Applications` down to 3 levels, since DFAM Companion installs
+    to `Avocado/Hardware Companions/`. Never inside a `.app`; hidden entries are skipped (installer temp
+    copies). The rescan trigger compares the mtime of every scanned folder, not just the roots (a cheap
+    `read_dir` walk every 5 s). `InstrumentApp::matches` compares the full bundle path, so same-named
+    apps in two places are not mixed up; a renamed copy at another path is no longer taken for the app.
+    Marked apps outside these trees are still ignored (documented limit).

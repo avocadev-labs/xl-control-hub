@@ -41,14 +41,14 @@ fn finds_marked_apps_and_skips_the_rest() {
     fake_app(&root, "Safari.app", "com.apple.Safari", None);
     fake_app(&root, "Drums.app", "com.avocado.drums", Some(("DRUMS", "tcp")));
     fake_app(&root, "Blank.app", "com.avocado.blank", Some(("  ", "prk4-socket")));
-    fake_app(&root, "NotAnApp", "com.avocado.folder", Some(("FOLDER", "prk4-socket")));
     let apps = registry::scan(std::slice::from_ref(&root));
     let names: Vec<&str> = apps.iter().map(|a| a.name.as_str()).collect();
     assert_eq!(names, ["PRK-4", "TRI BASS"]);
     assert_eq!(apps[1].bundle_id, "com.avocado.tribass");
     assert_eq!(apps[1].bundle, root.join("TRI BASS.app"));
     assert_eq!(apps[1].link, Link::Prk4Socket);
-    assert!(apps[1].matches("/elsewhere/TRI BASS.app"));
+    assert!(apps[1].matches(root.join("TRI BASS.app").to_str().unwrap()));
+    assert!(!apps[1].matches("/elsewhere/TRI BASS.app"));
     let _ = fs::remove_dir_all(root);
 }
 
@@ -164,4 +164,60 @@ fn a_hung_child_is_killed_at_the_timeout() {
     let mut echo = Command::new("/bin/echo");
     echo.arg("hi");
     assert_eq!(registry::stdout_within(echo, Duration::from_secs(5)).as_deref(), Some("hi\n"));
+}
+
+#[test]
+fn a_nested_app_is_found_but_a_bare_folder_and_a_bundle_interior_are_not() {
+    let root = temp_root("nested");
+    let deep = root.join("Avocado/Hardware Companions");
+    fake_app(&deep, "DFAM Companion.app", "com.avocado.dfam", Some(("DFAM", "prk4-socket")));
+    fake_app(&root, "NotAnApp", "com.avocado.folder", Some(("FOLDER", "prk4-socket")));
+    fake_app(&root.join("Host.app/Contents/Inside"), "Inner.app", "com.avocado.inner", Some(("INNER", "prk4-socket")));
+    fake_app(&root.join("a/b/c/d"), "TooDeep.app", "com.avocado.deep", Some(("DEEP", "prk4-socket")));
+    fake_app(&root.join("a/b/c"), "Depth3.app", "com.avocado.d3", Some(("D3", "prk4-socket")));
+    let apps = registry::scan(std::slice::from_ref(&root));
+    let names: Vec<&str> = apps.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(names, ["D3", "DFAM"]);
+    assert_eq!(apps[1].bundle, deep.join("DFAM Companion.app"));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_hidden_temp_app_is_skipped() {
+    let root = temp_root("hidden");
+    let folder = root.join("Avocado");
+    fake_app(&folder, ".DFAM Companion.new.app", "com.avocado.dfam", Some(("DFAM", "prk4-socket")));
+    fake_app(&root.join(".hidden"), "Secret.app", "com.avocado.secret", Some(("SECRET", "prk4-socket")));
+    assert!(registry::scan(std::slice::from_ref(&root)).is_empty());
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_change_inside_a_subfolder_triggers_a_rescan() {
+    let root = temp_root("subpoll");
+    let folder = root.join("Avocado/Hardware Companions");
+    fs::create_dir_all(&folder).unwrap();
+    let mut registry = Registry::new(vec![root.clone()]);
+    let start = Instant::now();
+    settle(&mut registry, start);
+    std::thread::sleep(Duration::from_millis(20));
+    fake_app(&folder, "DFAM Companion.app", "com.avocado.dfam", Some(("DFAM", "prk4-socket")));
+    settle(&mut registry, start + registry::POLL);
+    let names: Vec<String> = registry.apps().into_iter().map(|a| a.name).collect();
+    assert_eq!(names, ["PRK-4", "DFAM"]);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn same_named_apps_in_two_places_are_told_apart() {
+    let root = temp_root("twins");
+    fake_app(&root, "TRI BASS.app", "com.avocado.tribass", Some(("TRI BASS", "prk4-socket")));
+    fake_app(&root.join("Avocado"), "TRI BASS.app", "com.avocado.tribass2", Some(("TRI BASS 2", "prk4-socket")));
+    let apps = registry::scan(std::slice::from_ref(&root));
+    assert_eq!(apps.len(), 2);
+    let (top, nested) = (&apps[0], &apps[1]);
+    let (top_path, nested_path) = (top.bundle.to_str().unwrap(), nested.bundle.to_str().unwrap());
+    assert!(top.matches(top_path) && !top.matches(nested_path));
+    assert!(nested.matches(nested_path) && !nested.matches(top_path));
+    let _ = fs::remove_dir_all(root);
 }

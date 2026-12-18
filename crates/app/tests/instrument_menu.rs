@@ -84,10 +84,7 @@ fn bundle_paths_and_keys() {
     assert_eq!(instrument_app::bundle_of("/usr/bin/true"), None);
     let apps = prk4_only();
     assert_eq!(instrument_app::app_for(&apps, STANDALONE).map(|a| a.name.as_str()), Some("PRK-4"));
-    assert_eq!(
-        instrument_app::app_for(&apps, "/Users/x/Applications/PRK-4.app").map(|a| a.name.as_str()),
-        Some("PRK-4")
-    );
+    assert!(instrument_app::app_for(&apps, "/Users/x/Applications/PRK-4.app").is_none(), "other path, other app");
     assert!(instrument_app::app_for(&apps, LIVE).is_none());
     assert_eq!(instrument_app::key_pid("123-4"), Some(123));
     assert_eq!(instrument_app::key_pid("x"), None);

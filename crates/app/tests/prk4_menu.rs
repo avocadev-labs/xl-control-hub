@@ -186,3 +186,44 @@ fn pending_pids_are_left_out_of_the_menu_snapshot() {
     let held = menu::without_pids(&snap, &HashSet::from([9]));
     assert_eq!(menu::prk4_pids(Some(&held)), vec![7]);
 }
+
+fn never_spawns(_: &str, _: Box<dyn FnOnce() + Send>) -> bool {
+    false
+}
+
+#[test]
+fn a_lookup_that_cannot_start_is_listed_at_once() {
+    let worker = AppWorker::with_spawner(Arc::new(Fake::default()), never_spawns);
+    let result = worker.standalone_pids(&[9]);
+    assert!(result.pending.is_empty(), "a pid whose lookup never started must not stay hidden");
+    assert!(result.found.is_empty());
+}
+
+/// `app_bundle` blocks until the test drops the sender (a hung `ps`).
+struct Stuck(Mutex<std::sync::mpsc::Receiver<()>>);
+
+impl System for Stuck {
+    fn app_bundle(&self, _pid: u32) -> Result<Option<String>, String> {
+        let _ = self.0.lock().unwrap().recv();
+        Ok(None)
+    }
+    fn launch(&self) -> Result<(), String> {
+        Ok(())
+    }
+    fn activate(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_stuck_first_lookup_is_listed_after_the_timeout() {
+    let (release, gate) = std::sync::mpsc::channel();
+    let worker = AppWorker::new(Arc::new(Stuck(Mutex::new(gate))));
+    let start = std::time::Instant::now();
+    assert_eq!(worker.standalone_pids_at(&[9], start).pending, HashSet::from([9]));
+    let almost = start + prk4_app::FIRST_LOOKUP_TIMEOUT - FAST;
+    assert_eq!(worker.standalone_pids_at(&[9], almost).pending, HashSet::from([9]), "still held back");
+    let late = start + prk4_app::FIRST_LOOKUP_TIMEOUT;
+    assert!(worker.standalone_pids_at(&[9], late).pending.is_empty(), "listed as a plugin after the timeout");
+    drop(release);
+}

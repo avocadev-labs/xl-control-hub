@@ -122,10 +122,18 @@ fn standalone_bundle(system: &dyn System, key: &str) -> Option<String> {
     key_pid(key).and_then(|pid| system.app_bundle(pid).ok().flatten()).filter(|b| is_standalone(b))
 }
 
+/// How long a pid's first lookup may hold it out of the menu (a hung or dead lookup thread).
+pub const FIRST_LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
+
+type Spawner = fn(&str, Box<dyn FnOnce() + Send>) -> bool;
+
 /// Where one pid's bundle lookup stands.
 enum Lookup {
-    /// Running; `first` is the pid's first attempt (its entry is held back from the menu).
-    Pending { first: bool },
+    /// The pid's first attempt, started at the given time; its entry is held back from the menu
+    /// until it answers or [`FIRST_LOOKUP_TIMEOUT`] passes.
+    First(Instant),
+    /// A retry is running; the pid is listed as a plugin meanwhile.
+    Retry,
     /// The lookup failed; retried on the next refresh, meanwhile listed as a plugin.
     Failed,
     /// Answered: the bundle, or none.
@@ -146,18 +154,30 @@ pub struct AppWorker {
     system: Arc<dyn System>,
     bundles: Arc<Mutex<HashMap<u32, Lookup>>>,
     launching: Arc<AtomicBool>,
+    spawner: Spawner,
 }
 
 impl AppWorker {
     /// A worker using `system`.
     pub fn new(system: Arc<dyn System>) -> Self {
-        Self { system, bundles: Arc::default(), launching: Arc::default() }
+        Self::with_spawner(system, spawn_thread)
+    }
+
+    /// A worker whose threads are started by `spawner` (tests make it fail).
+    pub fn with_spawner(system: Arc<dyn System>, spawner: Spawner) -> Self {
+        Self { system, bundles: Arc::default(), launching: Arc::default(), spawner }
     }
 
     /// Which of `pids` are the standalone app; unknown ones are looked up in the background and
     /// held back (`pending`) until the answer arrives. A failed lookup is retried on the next call,
     /// and that pid counts as a plugin instance meanwhile.
     pub fn standalone_pids(&self, pids: &[u32]) -> Standalones {
+        self.standalone_pids_at(pids, Instant::now())
+    }
+
+    /// [`Self::standalone_pids`] at time `now`; a first lookup older than
+    /// [`FIRST_LOOKUP_TIMEOUT`] is treated as a retry.
+    pub fn standalone_pids_at(&self, pids: &[u32], now: Instant) -> Standalones {
         let mut bundles = self.bundles.lock().unwrap_or_else(PoisonError::into_inner);
         bundles.retain(|pid, _| pids.contains(pid));
         let mut result = Standalones::default();
@@ -169,28 +189,31 @@ impl AppWorker {
                     }
                     continue;
                 }
-                Some(Lookup::Pending { first: true }) => {
+                Some(&Lookup::First(since)) if now.saturating_duration_since(since) < FIRST_LOOKUP_TIMEOUT => {
                     result.pending.insert(pid);
                     continue;
                 }
-                Some(Lookup::Pending { first: false }) => continue,
-                Some(Lookup::Failed) => bundles.insert(pid, Lookup::Pending { first: false }),
+                Some(Lookup::Retry) => continue,
+                Some(Lookup::First(_) | Lookup::Failed) => bundles.insert(pid, Lookup::Retry),
                 None => {
                     result.pending.insert(pid);
-                    bundles.insert(pid, Lookup::Pending { first: true })
+                    bundles.insert(pid, Lookup::First(now))
                 }
             };
-            self.spawn_lookup(pid);
+            if !self.spawn_lookup(pid) {
+                bundles.insert(pid, Lookup::Failed);
+                result.pending.remove(&pid);
+            }
         }
         result
     }
 
-    fn spawn_lookup(&self, pid: u32) {
+    fn spawn_lookup(&self, pid: u32) -> bool {
         let (system, cache) = (Arc::clone(&self.system), Arc::clone(&self.bundles));
         self.spawn("hub-prk4-lookup", move || {
             let lookup = system.app_bundle(pid).map_or(Lookup::Failed, Lookup::Known);
             cache.lock().unwrap_or_else(PoisonError::into_inner).insert(pid, lookup);
-        });
+        })
     }
 
     /// Brings the app that runs `pid` to the front: the standalone, or a plugin's host.
@@ -227,12 +250,16 @@ impl AppWorker {
     }
 
     fn spawn(&self, name: &str, job: impl FnOnce() + Send + 'static) -> bool {
-        match thread::Builder::new().name(name.into()).spawn(job) {
-            Ok(_) => true,
-            Err(e) => {
-                eprintln!("xl-control-hub-app: cannot start {name}: {e}");
-                false
-            }
+        (self.spawner)(name, Box::new(job))
+    }
+}
+
+fn spawn_thread(name: &str, job: Box<dyn FnOnce() + Send>) -> bool {
+    match thread::Builder::new().name(name.into()).spawn(job) {
+        Ok(_) => true,
+        Err(e) => {
+            eprintln!("xl-control-hub-app: cannot start {name}: {e}");
+            false
         }
     }
 }

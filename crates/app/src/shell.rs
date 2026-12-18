@@ -20,10 +20,11 @@ use xl_control_hub::lock::HubLock;
 use xl_control_hub::session::Command;
 use xl_control_hub::settings;
 use xl_control_hub_app::hub_thread::{self, HubThread};
+use xl_control_hub_app::instrument_app::{self, AppWorker, LaunchOutcome, MacSystem};
 use xl_control_hub_app::ipc::{self, Request, RestoreGate};
 use xl_control_hub_app::menu::{self, Entry};
-use xl_control_hub_app::prk4_app::{self, AppWorker, LaunchOutcome, MacSystem};
 use xl_control_hub_app::quit;
+use xl_control_hub_app::registry::{self, InstrumentApp, Registry};
 use xl_control_hub_app::settings_dialog::{DialogWorker, ImportGate, NativeDialogs, Outcome};
 use xl_control_hub_app::view::{UpdateFilter, mapping_json};
 
@@ -58,6 +59,7 @@ pub fn run(hub: HubThread, running: Arc<AtomicBool>, lock: HubLock, dir: PathBuf
         dir,
         dialogs: Some(DialogWorker::new(Arc::new(NativeDialogs))),
         apps: Some(AppWorker::new(Arc::new(MacSystem))),
+        registry: Some(Registry::new(registry::default_roots())),
         ..Shell::default()
     };
     event_loop.run(move |event, target, control_flow| {
@@ -95,8 +97,10 @@ struct Shell {
     dir: PathBuf,
     dialogs: Option<DialogWorker>,
     import: ImportGate,
-    /// Launches and activates PRK-4 off the main thread.
+    /// Launches and activates instrument apps off the main thread.
     apps: Option<AppWorker>,
+    /// The instrument apps the menu always lists (rescanned when /Applications changes).
+    registry: Option<Registry>,
     /// Counts the user's own picks; a launch only picks if none happened since its click.
     user_picks: u64,
     launch_clicked: u64,
@@ -104,7 +108,7 @@ struct Shell {
 
 impl Shell {
     fn start(&mut self) {
-        self.menu = menu::entries(None, None, &|_| false);
+        self.menu = menu::entries(None, None, &[], &|_| None);
         match TrayIconBuilder::new()
             .with_icon(tray_icon())
             .with_icon_as_template(true)
@@ -119,6 +123,7 @@ impl Shell {
     }
 
     fn refresh(&mut self) {
+        let apps = self.instrument_apps();
         let Some(hub) = self.hub.as_ref() else { return };
         let (entries, update) = {
             let mut shared = hub_thread::lock(&hub.shared);
@@ -127,9 +132,11 @@ impl Shell {
                 shared.stop("the session thread ended");
             }
             let snapshot = shared.snapshot();
-            let known = self.apps.as_ref().map(|a| a.standalone_pids(&menu::prk4_pids(snapshot))).unwrap_or_default();
+            let known =
+                self.apps.as_ref().map(|a| a.standalone_pids(&menu::prk4_pids(snapshot), &apps)).unwrap_or_default();
             let visible = snapshot.map(|s| menu::without_pids(s, &known.pending));
-            (menu::entries(visible.as_ref(), shared.stopped(), &|pid| known.found.contains(&pid)), shared.window_json())
+            let standalone = |pid| known.found.get(&pid).cloned();
+            (menu::entries(visible.as_ref(), shared.stopped(), &apps, &standalone), shared.window_json())
         };
         if entries != self.menu {
             if let Some(tray) = self.tray.as_ref() {
@@ -151,11 +158,16 @@ impl Shell {
         match id {
             menu::OPEN => self.open(target),
             menu::QUIT => self.running.store(false, Ordering::SeqCst),
-            menu::LAUNCH_PRK4 => self.launch_prk4(),
+            _ if id.starts_with(menu::LAUNCH_PREFIX) => {
+                match menu::launch_target(id, &self.instrument_apps()).cloned() {
+                    Some(app) => self.launch_app(app),
+                    None => self.error(&format!("menu: {id} is no longer installed")),
+                }
+            }
             _ => match id.strip_prefix(menu::PICK_PREFIX).map(choice::parse_pick) {
                 Some(Ok(pick)) => {
                     if let Some(Target::Prk4(key)) = &pick
-                        && let (Some(apps), Some(pid)) = (self.apps.as_ref(), prk4_app::key_pid(key))
+                        && let (Some(apps), Some(pid)) = (self.apps.as_ref(), instrument_app::key_pid(key))
                     {
                         apps.activate(pid);
                     }
@@ -214,15 +226,23 @@ impl Shell {
         }
     }
 
-    /// "PRK-4" while no standalone is linked: launch it on a worker, pick it once it links.
-    fn launch_prk4(&mut self) {
+    /// The registry's apps, polled for changes first (a cheap mtime check every few seconds).
+    fn instrument_apps(&mut self) -> Vec<InstrumentApp> {
+        let Some(registry) = self.registry.as_mut() else { return registry::with_fallback(Vec::new()) };
+        registry.poll(Instant::now());
+        registry.apps()
+    }
+
+    /// An instrument app entry while its standalone is not linked: launch it on a worker, pick it
+    /// once it links.
+    fn launch_app(&mut self, app: InstrumentApp) {
         let Some(hub) = self.hub.as_ref() else { return };
         let shared = Arc::clone(&hub.shared);
         let linked = move || menu::prk4_keys(hub_thread::lock(&shared).snapshot());
         let proxy = self.proxy.clone();
         let clicked = self.user_picks;
         let started = self.apps.as_ref().is_some_and(|a| {
-            a.launch(linked, move |outcome| {
+            a.launch(app.clone(), linked, move |outcome| {
                 if let Some(proxy) = proxy {
                     let _ = proxy.send_event(UserEvent::Launch(outcome));
                 }
@@ -231,7 +251,7 @@ impl Shell {
         if started {
             self.launch_clicked = clicked;
         }
-        self.status("starting PRK-4…");
+        self.status(&format!("starting {}…", app.name));
     }
 
     /// A pick the user made (menu, window or import): it also overrides a pending launch's pick.
@@ -244,7 +264,7 @@ impl Shell {
     fn launch_done(&mut self, outcome: LaunchOutcome) {
         match outcome {
             LaunchOutcome::Linked(_) => {
-                if let Some(key) = prk4_app::linked_pick(&outcome, self.launch_clicked, self.user_picks) {
+                if let Some(key) = instrument_app::linked_pick(&outcome, self.launch_clicked, self.user_picks) {
                     self.send(Command::Pick(Some(Target::Prk4(key.to_owned()))));
                 }
             }

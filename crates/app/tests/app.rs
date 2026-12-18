@@ -61,7 +61,8 @@ fn menu_lists_choices_with_the_current_one_checked() {
         "connected": true, "handedBack": null, "profile": "PRK-4", "choice": "drums",
         "choices": [{"id": "auto", "label": "Automatic"}, {"id": "drums", "label": "LAUNCHCONTROL DRUMS"}, {"bad": 1}],
     });
-    let entries = menu::entries(Some(&snapshot), None, &|_| false);
+    let entries =
+        menu::entries(Some(&snapshot), None, &xl_control_hub_app::registry::with_fallback(Vec::new()), &|_| None);
     assert_eq!(entries[0], Entry::Info("Launch Control XL 3: connected · PRK-4".into()));
     let picks: Vec<_> = entries
         .iter()
@@ -70,9 +71,12 @@ fn menu_lists_choices_with_the_current_one_checked() {
             _ => None,
         })
         .collect();
-    assert_eq!(picks, vec![("pick:auto", false), ("launch:prk4", false), ("pick:drums", true)]);
+    assert_eq!(picks, vec![("pick:auto", false), ("launch:com.avocado.prk4", false), ("pick:drums", true)]);
     assert!(entries.contains(&Entry::Command { id: menu::QUIT, label: "Quit" }));
-    assert_eq!(menu::entries(None, None, &|_| false)[0], Entry::Info("Launch Control XL 3: starting…".into()));
+    assert_eq!(
+        menu::entries(None, None, &xl_control_hub_app::registry::with_fallback(Vec::new()), &|_| None)[0],
+        Entry::Info("Launch Control XL 3: starting…".into())
+    );
     let handed = json!({"connected": false, "handedBack": "ABLETON LIVE", "profile": "Echo"});
     assert_eq!(menu::device_line(Some(&handed)), "Launch Control XL 3: handed back to ABLETON LIVE");
 }
@@ -160,7 +164,10 @@ fn a_stopped_session_shows_in_the_menu_and_window() {
     shared.stop("boom");
     assert_eq!(shared.stopped(), Some("boom"));
     assert_eq!(shared.window_json()["stopped"], "boom");
-    assert_eq!(menu::entries(None, shared.stopped(), &|_| false)[0], Entry::Info("Hub stopped: boom".into()));
+    assert_eq!(
+        menu::entries(None, shared.stopped(), &xl_control_hub_app::registry::with_fallback(Vec::new()), &|_| None)[0],
+        Entry::Info("Hub stopped: boom".into())
+    );
 }
 
 #[test]

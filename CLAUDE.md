@@ -19,5 +19,6 @@ Layout: `crates/hub` (lib + thin `main.rs`; `session.rs` = the loop both binarie
 PRK-4 SOUND/ENGINE/MIXER/MOD/SEQ/PERFORM/MASTER FX pages (layout + colours: DECISIONS #12): `crates/hub/src/prk4/` (offsets in `perform.rs`, pure mapping in `mapping.rs`), chart in `docs/MIDI_CHART.md`.
 AVOCADO DRUMS pass-through profile (TCP link, `hub.lock`): `crates/hub/src/drums/`, `lock.rs`, DECISIONS #7.
 PRK-4 link (discovery + picker over Unix sockets, own thread `LinkService`): `crates/hub/src/link/`, `docs/LINK_PROTOCOL.md`.
+Instrument menu apps (Info.plist `AvocadoHubInstrument` marker, scan of /Applications): `crates/app/src/registry.rs`, `docs/INSTRUMENT_APPS.md`.
 The CLI stays a headless runner of the same session. AvocadoDrums is private:
 `.cargo/config.toml` fetches git deps with the git CLI.

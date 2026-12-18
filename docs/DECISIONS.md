@@ -267,3 +267,11 @@
     the app of its pid, which activates the standalone or a plugin's host DAW. Lookups, launches and
     activations run on short-lived worker threads (`crates/app/src/prk4_app.rs`), never on the main
     or session thread. Until a pid's lookup returns (milliseconds), it counts as a plugin instance.
+27. **Instrument app registry (2026-12-18).** #26 generalised: instrument apps declare themselves with an
+    `AvocadoHubInstrument` dict (`name`, `link`) in their Info.plist, and the Hub lists every such app
+    in `/Applications` and `~/Applications` with the same launch, activate and pick behaviour as #26
+    (`crates/app/src/registry.rs` for discovery, `instrument_app.rs` for the worker). A marker in the
+    plist, not a list in the Hub, so a new app needs no Hub release. Scans run on a worker; the main
+    thread only compares the folders' mtimes every 5 s. The built-in PRK-4 entry stays as a fallback
+    until a PRK-4 with the marker is found. Only `link = prk4-socket` exists; others are skipped.
+    Keys and rules: `docs/INSTRUMENT_APPS.md`.

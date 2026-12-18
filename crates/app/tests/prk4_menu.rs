@@ -1,0 +1,137 @@
+//! The always-present "PRK-4" menu entry and the launch-then-pick logic, with a fake system.
+
+use std::sync::Mutex;
+use std::time::Duration;
+
+use serde_json::json;
+use xl_control_hub_app::menu::{self, Entry};
+use xl_control_hub_app::prk4_app::{self, LaunchOutcome, System, launch_then_link};
+
+const STANDALONE: &str = "/Applications/PRK-4.app";
+const LIVE: &str = "/Applications/Ableton Live 12 Suite.app";
+
+fn snapshot(prk4: &[(&str, &str)], current: &str) -> serde_json::Value {
+    let mut choices = vec![json!({"id": "auto", "label": "Automatic"})];
+    choices.extend(prk4.iter().map(|(key, label)| json!({"id": format!("prk4:{key}"), "label": label})));
+    choices.push(json!({"id": "ableton", "label": "ABLETON LIVE"}));
+    json!({"connected": true, "profile": "Echo", "choice": current, "choices": choices})
+}
+
+fn picks(entries: &[Entry]) -> Vec<(String, String, bool)> {
+    entries
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Pick { id, label, checked } => Some((id.clone(), label.clone(), *checked)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn pick(id: &str, label: &str, checked: bool) -> (String, String, bool) {
+    (id.into(), label.into(), checked)
+}
+
+#[test]
+fn prk4_is_listed_even_when_nothing_runs() {
+    let entries = menu::entries(Some(&snapshot(&[], "auto")), None, &|_| false);
+    assert_eq!(
+        picks(&entries),
+        vec![
+            pick("pick:auto", "Automatic", true),
+            pick(menu::LAUNCH_PRK4, "PRK-4", false),
+            pick("pick:ableton", "ABLETON LIVE", false)
+        ]
+    );
+}
+
+#[test]
+fn a_running_standalone_replaces_the_launch_entry_and_plugins_stay() {
+    let snap = snapshot(&[("7-1", "PRK-4 \"Bass\""), ("9-1", "PRK-4 pid 9")], "prk4:9-1");
+    let entries = menu::entries(Some(&snap), None, &|pid| pid == 9);
+    assert_eq!(
+        picks(&entries),
+        vec![
+            pick("pick:auto", "Automatic", false),
+            pick("pick:prk4:7-1", "PRK-4 \"Bass\"", false),
+            pick("pick:prk4:9-1", "PRK-4", true),
+            pick("pick:ableton", "ABLETON LIVE", false),
+        ]
+    );
+    assert_eq!(menu::prk4_pids(Some(&snap)), vec![7, 9]);
+}
+
+#[test]
+fn only_plugin_instances_still_get_the_launch_entry() {
+    let snap = snapshot(&[("7-1", "PRK-4 \"Bass\"")], "auto");
+    let ids: Vec<String> = picks(&menu::entries(Some(&snap), None, &|_| false)).into_iter().map(|p| p.0).collect();
+    assert_eq!(ids, ["pick:auto", menu::LAUNCH_PRK4, "pick:prk4:7-1", "pick:ableton"]);
+}
+
+#[test]
+fn bundle_paths_and_keys() {
+    assert_eq!(prk4_app::bundle_of("/Applications/PRK-4.app/Contents/MacOS/PRK-4"), Some(STANDALONE));
+    assert_eq!(prk4_app::bundle_of("/usr/bin/true"), None);
+    assert!(prk4_app::is_standalone(STANDALONE));
+    assert!(!prk4_app::is_standalone(LIVE));
+    assert_eq!(prk4_app::key_pid("123-4"), Some(123));
+    assert_eq!(prk4_app::key_pid("x"), None);
+}
+
+/// Fake: pid 7 is a plugin in Live, pid 9 the standalone; records launches and activations.
+#[derive(Default)]
+struct Fake {
+    launch_fails: bool,
+    calls: Mutex<Vec<String>>,
+}
+
+impl System for Fake {
+    fn app_bundle(&self, pid: u32) -> Option<String> {
+        match pid {
+            7 => Some(LIVE.into()),
+            9 => Some(STANDALONE.into()),
+            _ => None,
+        }
+    }
+    fn launch(&self) -> Result<(), String> {
+        self.calls.lock().unwrap().push("launch".into());
+        if self.launch_fails { Err("no such app".into()) } else { Ok(()) }
+    }
+    fn activate(&self, bundle: &str) -> Result<(), String> {
+        self.calls.lock().unwrap().push(format!("activate {bundle}"));
+        Ok(())
+    }
+}
+
+const FAST: Duration = Duration::from_millis(1);
+
+#[test]
+fn launches_then_picks_once_the_standalone_links() {
+    let fake = Fake::default();
+    let polls = Mutex::new(0);
+    let linked = || {
+        let mut n = polls.lock().unwrap();
+        *n += 1;
+        if *n > 3 { vec!["7-1".to_string(), "9-1".to_string()] } else { vec!["7-1".to_string()] }
+    };
+    assert_eq!(launch_then_link(&fake, &linked, Duration::from_secs(5), FAST), LaunchOutcome::Linked("9-1".into()));
+    assert_eq!(*fake.calls.lock().unwrap(), ["launch".to_string(), format!("activate {STANDALONE}")]);
+}
+
+#[test]
+fn a_running_standalone_is_not_launched_again() {
+    let fake = Fake::default();
+    let linked = || vec!["9-1".to_string()];
+    assert_eq!(launch_then_link(&fake, &linked, Duration::from_secs(5), FAST), LaunchOutcome::Linked("9-1".into()));
+    assert_eq!(*fake.calls.lock().unwrap(), [format!("activate {STANDALONE}")]);
+}
+
+#[test]
+fn never_linking_or_failing_to_launch_reports_and_picks_nothing() {
+    let fake = Fake::default();
+    let linked = || vec!["7-1".to_string()];
+    let outcome = launch_then_link(&fake, &linked, Duration::from_millis(20), FAST);
+    assert!(matches!(outcome, LaunchOutcome::Failed(ref why) if why.contains("did not link")), "{outcome:?}");
+    let failing = Fake { launch_fails: true, ..Fake::default() };
+    let outcome = launch_then_link(&failing, &linked, Duration::from_secs(5), FAST);
+    assert!(matches!(outcome, LaunchOutcome::Failed(ref why) if why.contains("did not start")), "{outcome:?}");
+}

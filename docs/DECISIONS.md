@@ -258,3 +258,12 @@
     the next scan lists it again.
 24. **Feel fixes #4-#6 (2026-12-18).** Pending link state (routes, mutes, SEQ rows) keeps every value sent while a voice is pending; a PRK-4 echo of any of them is ours, so fast DEST turns and fast RECORD pad hits no longer flicker or revert (and a pad can't overwrite an accent from a reverted row). Any value we never sent is still an outside change. DEST/DEPTH encoders move by the full delta (one step per detent; the MOD hold keeps one step per event). SEQ "used" is tracked per hold: a gesture (turn, copy/paste, clear, undo, page change) marks only the steps held at that moment, and those never toggle on release (H16 rule kept); a step pressed after the gesture starts a fresh hold and toggles on a plain tap, like PRK-4's panel.
 25. **Kit on the home line, LAUNCHCONTROL DRUMS label (2026-12-18).** PRK-4's `status.kit` (its DECISIONS §52) completes the approved `138 BPM | KIT 01` line: `KIT nn` for a panel slot, else the name upper-cased and cut, `*` when modified, nothing when null or absent (older PRK-4). The line is capped at 21 characters (one scale-1 OLED line); on overflow the name is cut and the play marker stays, since play state matters more live than a name's tail (3-digit tempo: 8 name characters). The instrument is now called LAUNCHCONTROL DRUMS in every user-visible string (picker, profile name, status lines, window); ids, `--pick drums`, lock files, ports and settings keys keep their old names so stored settings still load.
+26. **PRK-4 always in the menu (2026-12-18).** The menu bar's Instrument list always shows "PRK-4" for
+    the standalone app. The standalone is recognised by the pid in its link key: `ps -o comm=` gives the
+    executable, and its outermost `.app` must be `PRK-4.app` (no `unsafe` libc call, and the workspace
+    forbids `unsafe`). If none is linked, the entry launches PRK-4 with `open -b com.avocado.prk4`, polls
+    the link list every 200 ms for up to 10 s, brings the app to the front and picks it; if it never links,
+    a status line says so and the choice stays. Picking any linked instance also runs `open <bundle>` for
+    the app of its pid, which activates the standalone or a plugin's host DAW. Lookups, launches and
+    activations run on short-lived worker threads (`crates/app/src/prk4_app.rs`), never on the main
+    or session thread. Until a pid's lookup returns (milliseconds), it counts as a plugin instance.

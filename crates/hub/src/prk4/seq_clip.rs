@@ -24,7 +24,7 @@ impl Prk4Profile {
 
     /// Track ◂ with steps held: copies the first held step (trig, accent, options, locks).
     pub(super) fn copy_step(&mut self) {
-        self.seq.used = true;
+        self.seq.mark_used();
         let Some(&at) = self.seq.held.first().filter(|_| self.seq.known()) else { return };
         let step = self.seq.row().steps[at];
         if step.fixed {
@@ -37,7 +37,7 @@ impl Prk4Profile {
 
     /// Track ▸ with steps held: pastes the copied step onto every held step.
     pub(super) fn paste_steps(&mut self) {
-        self.seq.used = true;
+        self.seq.mark_used();
         let Some(step) = self.seq.clip.step.filter(|_| self.seq.known()) else {
             self.clip_say("NOTHING COPIED");
             return;
@@ -53,7 +53,7 @@ impl Prk4Profile {
 
     /// Page ▲ with steps held: removes every lock of the held steps, keeping their trigs.
     pub(super) fn clear_locks(&mut self) {
-        self.seq.used = true;
+        self.seq.mark_used();
         if !self.seq.known() {
             return;
         }
@@ -67,7 +67,7 @@ impl Prk4Profile {
 
     /// Shift+Track ◂: copies the SEQ voice's 16 steps.
     pub(super) fn copy_track(&mut self) {
-        self.seq.used = true;
+        self.seq.mark_used();
         if !self.seq.known() {
             return;
         }
@@ -82,7 +82,7 @@ impl Prk4Profile {
 
     /// Shift+Track ▸: pastes the copied 16 steps onto the SEQ voice.
     pub(super) fn paste_track(&mut self) {
-        self.seq.used = true;
+        self.seq.mark_used();
         let Some(steps) = self.seq.clip.track.filter(|_| self.seq.known()) else {
             self.clip_say("NOTHING COPIED");
             return;
@@ -99,7 +99,7 @@ impl Prk4Profile {
             self.say("NOTHING TO UNDO".to_owned());
             return;
         };
-        self.seq.used = true;
+        self.seq.mark_used();
         if self.seq.voice != voice {
             self.seq.voice = voice;
             self.seq.held.clear();

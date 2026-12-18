@@ -39,8 +39,10 @@ pub struct SeqPage {
     pub(super) voice: usize,
     /// Held step buttons, in press order.
     pub(super) held: Vec<usize>,
-    /// An encoder was turned while steps were held: their release does not toggle.
-    pub(super) used: bool,
+    /// Held steps that saw a gesture (turn, copy, page change...) during their hold: their
+    /// release does not toggle. Tracked per hold, so a step pressed after the gesture still
+    /// toggles (#5, DECISIONS).
+    used: Vec<usize>,
     /// RECORD armed: the buttons are pads (off on leaving the page and on reconnect).
     rec: bool,
     /// Until when each pad flashes white after a hit.
@@ -96,7 +98,7 @@ impl SeqPage {
     /// The page changed to `page`: held steps stay on SEQ, SOUND and ENGINE (their controls then
     /// write locks), and are dropped elsewhere. Their later release never toggles the trig.
     pub fn page_changed(&mut self, page: usize) {
-        self.used = true;
+        self.mark_used();
         if !matches!(page, SEQ | SOUND | ENGINE) {
             self.held.clear();
         }
@@ -106,6 +108,16 @@ impl SeqPage {
     pub fn release_elsewhere(&mut self, control: ControlId) {
         if let Some(step) = step_of(control) {
             self.held.retain(|s| *s != step);
+            self.used.retain(|s| *s != step);
+        }
+    }
+
+    /// A gesture happened: every step held now ends its hold without a toggle.
+    pub(super) fn mark_used(&mut self) {
+        for &step in &self.held {
+            if !self.used.contains(&step) {
+                self.used.push(step);
+            }
         }
     }
 
@@ -176,11 +188,9 @@ impl Prk4Profile {
             InputEvent::Pressed(ControlId::Nav(Nav::TrackNext)) => self.select_voice(1),
             InputEvent::Pressed(control) if step_of(control).is_some() => {
                 let step = step_of(control).unwrap_or(0);
-                if self.seq.held.is_empty() {
-                    self.seq.used = false;
-                }
                 if !self.seq.held.contains(&step) {
                     self.seq.held.push(step);
+                    self.seq.used.retain(|s| *s != step);
                 }
             }
             InputEvent::Released(control) if step_of(control).is_some() => {
@@ -229,7 +239,9 @@ impl Prk4Profile {
     fn release_step(&mut self, step: usize) {
         let Some(at) = self.seq.held.iter().position(|s| *s == step) else { return };
         self.seq.held.remove(at);
-        if self.seq.used || !self.seq.known() {
+        let used = self.seq.used.contains(&step);
+        self.seq.used.retain(|s| *s != step);
+        if used || !self.seq.known() {
             return;
         }
         let shift = self.shift;
@@ -245,7 +257,7 @@ impl Prk4Profile {
         let held = self.seq.held.clone();
         let voice = self.seq.voice;
         if !held.is_empty() {
-            self.seq.used = true;
+            self.seq.mark_used();
         }
         let rec_step = self.seq.playing_step(voice).filter(|&p| self.seq.rec && self.seq.row().steps[p].on);
         match (row, held.is_empty()) {

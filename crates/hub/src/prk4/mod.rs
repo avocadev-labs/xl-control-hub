@@ -1051,7 +1051,7 @@ impl Prk4Profile {
         if let (Some((voice, control)), InputEvent::Relative { delta, .. }) =
             (route_control(self.page, event.id()), event)
         {
-            self.on_route(voice, control, i32::from(delta.signum()), false);
+            self.on_route(voice, control, i32::from(*delta), false);
             return;
         }
         let id = match (target(self.page, event.id(), false), event) {

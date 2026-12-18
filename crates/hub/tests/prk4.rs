@@ -463,3 +463,12 @@ fn encoder_on_mixer_send_releases_the_send_fader() {
     profile.handle(MIXER, &fader(0.7));
     assert_eq!(bridge.borrow_mut().take_sets().len(), 1, "caught after crossing the new value");
 }
+
+#[test]
+fn preset_load_drops_sets_queued_before_it() {
+    let (mut profile, bridge, now) = profile_with_params();
+    profile.handle(0, &InputEvent::Relative { id: enc(0, 0), delta: 2 });
+    bridge.borrow_mut().push(json!({"type": "preset", "rev": 4}));
+    profile.tick(now);
+    assert!(bridge.borrow_mut().take_sets().is_empty(), "a set from before the load would overwrite the preset");
+}

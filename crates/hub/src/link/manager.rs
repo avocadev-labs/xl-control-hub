@@ -1,7 +1,8 @@
 //! Instance discovery and the picker: rescans the socket folder, removes stale sockets, keeps the
 //! picked instance connected and reconnects when it reappears under the same key. Known instances
 //! are kept while their file exists and their pid runs; only new files are connected to (each
-//! connection makes the plugin send a `hello`).
+//! connection makes the plugin send a `hello`). A picked instance whose socket refuses a reconnect
+//! crashed inside a running host and is dropped from the list.
 
 use serde_json::Value;
 use std::io;
@@ -163,10 +164,21 @@ impl LinkManager {
         let Some(path) = self.picked_path() else {
             return;
         };
-        if let Ok(client) = LinkClient::connect(&path) {
-            self.status.push(format!("link: connected {}", client.instance.label()));
-            self.client = Some(client);
-            self.generation += 1;
+        match LinkClient::connect(&path) {
+            Ok(client) => {
+                self.status.push(format!("link: connected {}", client.instance.label()));
+                self.client = Some(client);
+                self.generation += 1;
+            }
+            // Nobody listens although the pid runs: the plugin crashed inside its host (#1).
+            // Forget it; a rescan re-probes the file as new and lists it only if it answers.
+            Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => {
+                if let Some(at) = self.instances.iter().position(|i| i.path == path) {
+                    let gone = self.instances.remove(at);
+                    self.status.push(format!("link: gone {} (refused reconnect)", gone.label()));
+                }
+            }
+            Err(_) => {}
         }
     }
 

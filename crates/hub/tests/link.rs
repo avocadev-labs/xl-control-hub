@@ -444,3 +444,82 @@ fn unknown_future_event_is_kept_as_an_event_not_taken_as_the_reply() {
     server.join().expect("server");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A fake instance that crashes after `accepts` connections: its listener closes but the socket
+/// file stays and its pid (this test process, the "DAW") keeps running.
+fn crashing_prk4(dir: &Path, key: &str, accepts: usize) -> (PathBuf, JoinHandle<()>) {
+    let path = dir.join(format!("{key}.sock"));
+    let listener = UnixListener::bind(&path).expect("bind");
+    let hello = json!({"type": "hello", "v": 1, "plugin": "PRK-4", "version": "0.9.0", "pid": 42, "instance": 1});
+    let thread = std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten().take(accepts) {
+            let _ = write_frame(&mut stream, hello.to_string().as_bytes());
+        }
+    });
+    (path, thread)
+}
+
+#[test]
+fn instance_crashed_inside_a_running_daw_is_forgotten_after_a_failed_reconnect() {
+    let dir = temp_dir("crash");
+    let k = key(1);
+    let (path, thread) = crashing_prk4(&dir, &k, 2);
+    let mut link = LinkManager::new(dir.clone());
+    let mut at = Instant::now();
+    link.tick(at);
+    assert!(link.pick(&k));
+    thread.join().expect("crashed");
+    assert!(link.request(&json!({"type": "get", "id": "tune_1"})).is_err(), "crashed mid-session");
+    scan(&mut link, &mut at);
+    assert!(link.instances().is_empty(), "refused reconnect drops it from the list");
+    assert!(path.exists(), "file kept: its pid still runs");
+    scan(&mut link, &mut at);
+    assert!(link.instances().is_empty(), "not listed again while it refuses");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn instance_dropped_after_a_refused_reconnect_is_listed_again_once_it_answers() {
+    let dir = temp_dir("crashback");
+    let k = key(1);
+    let (path, thread) = crashing_prk4(&dir, &k, 2);
+    let mut link = LinkManager::new(dir.clone());
+    let mut at = Instant::now();
+    link.tick(at);
+    assert!(link.pick(&k));
+    thread.join().expect("crashed");
+    assert!(link.request(&json!({"type": "get", "id": "tune_1"})).is_err(), "crashed mid-session");
+    scan(&mut link, &mut at);
+    assert!(link.instances().is_empty(), "refused reconnect drops it from the list");
+    std::fs::remove_file(&path).expect("old socket");
+    let (_path, _thread) = fake_prk4(&dir, &k, None);
+    scan(&mut link, &mut at);
+    assert_eq!(link.instances().len(), 1, "listed again once its socket answers");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn reply_in_the_same_batch_as_a_pick_follows_connected() {
+    let dir = temp_dir("pickbatch");
+    let k = key(1);
+    let (_path, _thread) = fake_prk4(&dir, &k, None);
+    let mut link = LinkManager::new(dir.clone());
+    link.tick(Instant::now());
+    // Both commands sit in the inbox before the thread starts, so its first loop drains them as
+    // one batch: the Pick connects and the get replies in that same batch.
+    let queued = vec![Command::Pick(k.clone()), Command::Request(json!({"type": "get", "id": "tune_1"}))];
+    let service = LinkService::start_queued(link, queued).expect("start");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut seen = Vec::new();
+    while Instant::now() < deadline
+        && !seen.iter().any(|u| matches!(u, LinkUpdate::Reply(Ok(r)) if r["id"] == "tune_1"))
+    {
+        seen.extend(service.poll().into_iter().filter(|u| matches!(u, LinkUpdate::Connected | LinkUpdate::Reply(_))));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let connected = seen.iter().position(|u| *u == LinkUpdate::Connected).expect("connected");
+    let reply = seen.iter().position(|u| matches!(u, LinkUpdate::Reply(Ok(r)) if r["id"] == "tune_1")).expect("reply");
+    assert!(connected < reply, "the get reply must come after Connected, or reconnected() clears it: {seen:?}");
+    drop(service);
+    let _ = std::fs::remove_dir_all(&dir);
+}

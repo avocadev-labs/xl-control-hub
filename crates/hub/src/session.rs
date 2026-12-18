@@ -15,6 +15,7 @@ use crate::config::{
     CHOICE_POLL, DRUMS_ADDRESS, DRUMS_RELEASE_POLL, DRUMS_RELEASE_WARN, HUB_TAKEOVER_DELAY, LOOP_PERIOD,
     SNAPSHOT_PERIOD,
 };
+use crate::dfam::DfamProfile;
 use crate::drums::{DrumsLink, DrumsProfile, SharedDrums};
 use crate::echo::EchoProfile;
 use crate::link::{Instance, LinkService, LinkUpdate, socket_dir};
@@ -98,6 +99,7 @@ struct Session {
     hub: Hub<MidirProvider>,
     drums: SharedDrums,
     bridge: SharedBridge,
+    dfam: SharedBridge,
     link: Option<LinkService>,
     choice: Option<Target>,
     watcher: ChoiceWatcher,
@@ -109,10 +111,12 @@ impl Session {
         let Ok(drums_address) = DRUMS_ADDRESS.parse() else { unreachable!("constant address") };
         let drums: SharedDrums = Rc::new(RefCell::new(DrumsLink::new(drums_address)));
         let bridge: SharedBridge = Rc::new(RefCell::new(LinkBridge::default()));
+        let dfam: SharedBridge = Rc::new(RefCell::new(LinkBridge::default()));
         let Some(profiles) = ProfileManager::new(vec![
             Box::new(EchoProfile::default()),
             Box::new(Prk4Profile::new(Rc::clone(&bridge)).with_store(dir)),
             Box::new(DrumsProfile::new(Rc::clone(&drums))),
+            Box::new(DfamProfile::new(Rc::clone(&dfam))),
         ]) else {
             unreachable!("profiles are always given");
         };
@@ -130,7 +134,7 @@ impl Session {
         if let Some(Target::Handback(kind)) = choice {
             hub.hand_back(kind);
         }
-        Self { dir: dir.to_owned(), hub, drums, bridge, link, choice, watcher, links: Links::default() }
+        Self { dir: dir.to_owned(), hub, drums, bridge, dfam, link, choice, watcher, links: Links::default() }
     }
 
     /// Runs the loop, then hands the device back, also when the loop panicked (the panic is resumed
@@ -140,7 +144,7 @@ impl Session {
         // Leave first and flush its link requests: the link thread drains them before it stops.
         self.hub.leave_profile();
         if let Some(link) = self.link.as_ref() {
-            poll_link(link, &self.bridge, &mut self.links, io);
+            poll_link(link, [&self.bridge, &self.dfam], &mut self.links, io);
         }
         self.hub.shutdown();
         self.hub.take_status().iter().for_each(|line| io.status(line));
@@ -169,7 +173,7 @@ impl Session {
                 }
             }
             if let Some(link) = self.link.as_ref() {
-                poll_link(link, &self.bridge, &mut self.links, io);
+                poll_link(link, [&self.bridge, &self.dfam], &mut self.links, io);
             }
             self.drums.borrow_mut().poll(Instant::now());
             self.drums.borrow_mut().take_status().iter().for_each(|line| io.status(line));
@@ -188,7 +192,8 @@ impl Session {
         let drums_up = self.drums.borrow().connected();
         let keys: Vec<String> = self.links.instances.iter().map(|i| i.key.clone()).collect();
         self.hub.set_instruments(picker::entries(&self.links.instances, drums_up));
-        choice::resolve(self.choice.as_ref(), &keys, self.links.picked.as_deref(), drums_up)
+        let route = choice::resolve(self.choice.as_ref(), &keys, self.links.picked.as_deref(), drums_up);
+        choice::for_instances(route, &self.links.instances)
     }
 
     fn apply(&mut self, route: &choice::Route) {
@@ -230,20 +235,30 @@ impl Session {
 }
 
 /// Logs the link thread's lines, records the instance list, and moves values between the link and
-/// the PRK-4 profile. Never blocks: the link runs on its own thread.
-fn poll_link(link: &LinkService, bridge: &SharedBridge, links: &mut Links, io: &mut dyn SessionIo) {
+/// the PRK-4 or DFAM profile (`bridges`, by the picked instance's plugin). Never blocks: the link
+/// runs on its own thread.
+fn poll_link(link: &LinkService, bridges: [&SharedBridge; 2], links: &mut Links, io: &mut dyn SessionIo) {
     for update in link.poll() {
+        let dfam =
+            links.picked.as_ref().is_some_and(|key| links.instances.iter().any(|i| &i.key == key && i.is_dfam()));
+        let bridge = bridges[usize::from(dfam)];
         match update {
             LinkUpdate::Status(line) => io.status(&line),
             LinkUpdate::Instances { list, picked } => {
                 links.instances = list;
                 links.picked = picked;
             }
-            LinkUpdate::Connected => bridge.borrow_mut().reconnected(),
+            // Both: the picked instance (and so its profile) may have changed with this connection.
+            LinkUpdate::Connected => bridges.iter().for_each(|b| b.borrow_mut().reconnected()),
             LinkUpdate::Reply(Ok(frame)) | LinkUpdate::Event(frame) => bridge.borrow_mut().push(frame),
             LinkUpdate::Reply(Err(e)) => io.link_error(&format!("link: {e}")),
         }
     }
+    bridges.iter().for_each(|bridge| drain(link, bridge));
+}
+
+/// Sends what one profile queued on its bridge.
+fn drain(link: &LinkService, bridge: &SharedBridge) {
     let mut bridge = bridge.borrow_mut();
     for (id, value) in bridge.take_sets() {
         link.set(&id, value);

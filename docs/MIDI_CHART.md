@@ -297,6 +297,25 @@ On PERFORM, Play and SHIFT + Play stay the scene store/clear (H15b). Home screen
 1..16, else the kit name in capitals cut to fit 21 characters; `*` = modified; no kit part when
 PRK-4 sends `kit: null` or no `kit`), the same line on the graphics and text-fallback screens.
 
+## DFAM COMPANION (H19b, DECISIONS #28)
+
+Picked like a PRK-4 instance (Mode, picker entry `DFAM COMPANION`). Page ◂ ▸: PANEL / STEPS, pop-up `PAGE n/2`.
+Touch or move: OLED shows name, the Companion's text and a bar; in EXTERNAL (`hand_set`) the title is
+`EXT: SET BY HAND` for every control but TEMPO, whose LEDs dim. SHIFT = fine (1/8).
+
+| Control | 1 PANEL | 2 STEPS |
+|---|---|---|
+| Encoders row 1 | VCO DECAY, VCO 1 EG AMT, VCO 1 FREQ, 1>2 FM AMT, VCO 2 EG AMT, VCO 2 FREQ, NOISE/VCF MOD, TEMPO | PITCH 1-8 |
+| Encoders row 2 | VCO 1 LEVEL, NOISE/EXT LVL, VCO 2 LEVEL, CUTOFF, RESONANCE, VCF EG AMT, VCF DECAY, VCA DECAY | VELOCITY 1-8 |
+| Encoders row 3 | PITCH 1-8 | col 1-2 PITCH ROW / SCALE (dark: not on the link yet), col 8 VOLUME |
+| Faders | VELOCITY 1-8 (soft takeover) | PITCH 1-8 (soft takeover) |
+| Buttons row 1 | steps 1-8: LED = velocity, white = playhead, green = held; hold = PITCH/VELOCITY edit the held steps | same |
+| Buttons row 2 | VCO 1 WAVE, HARD SYNC, VCO 2 WAVE, SEQ PITCH MOD, VCF, VCA EG (tap next, SHIFT back); TRIGGER, ADVANCE (not on the link yet) | same |
+| Track ◂ ▸ | rotate pitch + velocity rows one step (16 sets) | same |
+| Mute/Select | CONTROL ALL (hold + turn a PITCH/VELOCITY control = all 8); SHIFT+Mute restores | same |
+| Solo/Arm, Rec | dark (no LFO, no recording) | same |
+| Play | green while running; RUN/STOP stays in the Companion (no transport request yet) | same |
+
 ## Instrument picker (any profile)
 
 | Control | Action |

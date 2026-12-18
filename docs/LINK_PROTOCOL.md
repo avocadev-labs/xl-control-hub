@@ -1,5 +1,8 @@
 # PRK-4 link protocol (v1)
 
+DFAM Companion (hello `plugin` "DFAM COMPANION") speaks the same v1 with list/get/set/subscribe,
+`changed`, `status` (`bpm` null, plus `mode` and `hand_set`) and its one-step `playhead`.
+
 Hub ↔ PRK-4 plugin instance, DECISIONS #3 and #6. Design, limits and security choices: PRK-4
 `docs/DECISIONS.md` §34 (closed-panel sets: §36) (the one decision reference for both sides). Implemented in PRK-4 `crates/prk4-plugin/src/link/`
 (server) and here in `crates/hub/src/link/` (client).
@@ -20,7 +23,7 @@ Hub ↔ PRK-4 plugin instance, DECISIONS #3 and #6. Design, limits and security 
 ## Plugin → Hub
 | type | fields | when |
 |---|---|---|
-| `hello` | `v` (1), `plugin` ("PRK-4"), `version`, `pid`, `instance`, `track` (string or null) | first frame on every connection |
+| `hello` | `v` (1), `plugin` ("PRK-4" or "DFAM COMPANION"), `version`, `pid`, `instance`, `track` (string or null) | first frame on every connection |
 | `params` | `params`: [{`id`, `name`, `value`, `text`, `steps`}] | reply to `list` |
 | `value` | `id`, `value`, `text` | reply to `get` |
 | `ok` | | reply to `set`, `subscribe` |
@@ -33,7 +36,7 @@ Hub ↔ PRK-4 plugin instance, DECISIONS #3 and #6. Design, limits and security 
 | `status` | `bpm` (f or null), `playing` (bool), `clock` (`host` or `internal`), optional `kit` (`{name, number: 1..16 or null, modified}` or null) | after `hello`, on subscribe, then on change at most every 250 ms; optional, PRK-4 DECISIONS §51; `kit` from PRK-4 8164788 (§52), absent in older PRK-4 = no kit shown |
 | `pattern` | `voice` (1..4), `track`: PRK-4 panel form {`len` 1..16, `dir` 0..3 FWD/BWD/PP/RND, `rate` 0..7 (`/8 /4 /2 /4/3 x1 x2 x3/2 x4`), `groove` 0..3 A/B/C/RND or 4 off, `shuffle` 0..15, `mute`, `solo`, `steps` [{`on`, `acc`, `prob`, `rat` 1..5, `cond` null or [a,b], `locks` null or {param: 0..1}, `swl`? {`algo`?, `mode`?, `vcf`?}, `eng`? [0..1 or null ×6 in `e f g h crush ring` order]} ×16]} | subscribed: one per voice after `routes` on subscribe, then for each voice whose row changes (any source); optional, H6a |
 | `labels` | `voices`: [{`algo` 0..3, `mode` 0..3, `labels`: [L ×6 in P1, P2, E, F, G, H order]} ×4], `table`? [voice][algo 0..2][mode 0..2][L ×6]; L = {`long`, `short`} or null (no name: the Hub shows the control dark) | after `hello`, `params` and on subscribe (with `table`), then when any ALGO/MODE host param changes (without `table`); optional, PRK-4 DECISIONS §50 |
-| `playhead` | `pos`: [step 0..15 or -1 stopped ×4] | subscribed: after the `pattern`s on subscribe, then whenever a playhead moves (at most ~30 Hz); optional, H6a |
+| `playhead` | `pos`: [step 0..15 or -1 stopped ×4] | subscribed: after the `pattern`s on subscribe, then whenever a playhead moves (at most ~30 Hz); optional, H6a. DFAM Companion sends `pos`: [step 0..7 or -1 stopped] (one entry, one 8-step sequencer; DECISIONS #28) |
 
 Replies come in request order; any event may arrive between them.
 

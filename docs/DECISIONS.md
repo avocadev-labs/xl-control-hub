@@ -275,3 +275,16 @@
     thread only compares the folders' mtimes every 5 s. The built-in PRK-4 entry stays as a fallback
     until a PRK-4 with the marker is found. Only `link = prk4-socket` exists; others are skipped.
     Keys and rules: `docs/INSTRUMENT_APPS.md`.
+28. **DFAM Companion profile (H19b, 2026-12-19).** DFAM Companion speaks link v1 (its `h19a-hub-link`,
+    hello `plugin` "DFAM COMPANION"); the link client accepts both plugin names and `Instance.plugin`
+    keeps it. Link keys stay one namespace (`Target::Prk4(key)` = any linked instance, so `choice.json`
+    and `--pick prk4:<key>` work for DFAM too); `choice::for_instances` turns the route of a DFAM key
+    into `Route::Dfam`, runner profile index 3 (`crates/hub/src/dfam/`). Each profile has its own
+    `LinkBridge`; frames go to the picked instance's one, a new connection resets both.
+    Pages exactly as the approved mock-up (layout in `dfam/mapping.rs`, chart in MIDI_CHART). The
+    Companion's link has no transport, trigger/advance, audition/jump or PITCH ROW/scale requests yet,
+    so Play, TRIGGER, ADVANCE say so on the OLED, PITCH ROW and SCALE are dark, a step tap only shows
+    the step; Solo/Arm (MOD) and Rec stay dark. EXTERNAL (`status.hand_set`): every control but TEMPO
+    shows `EXT: SET BY HAND` and its LED is dimmed; sets still go out, because the mock-up has the Hub
+    edit the Companion's patch sheet (the hardware's knobs are set by hand from it). Switch `steps` from
+    the Companion = choice count (positions), unlike PRK-4's nih-plug step count.

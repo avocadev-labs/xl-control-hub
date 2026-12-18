@@ -12,7 +12,8 @@ fn temp_root(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("xlch-registry-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    dir
+    // Resolved up front: apps report their canonical path (macOS temp is a /var -> /private/var link).
+    fs::canonicalize(dir).unwrap()
 }
 
 /// A bundle `<root>/<folder>` whose Info.plist has `bundle_id` and, if given, the marker dict.
@@ -220,4 +221,35 @@ fn same_named_apps_in_two_places_are_told_apart() {
     assert!(top.matches(top_path) && !top.matches(nested_path));
     assert!(nested.matches(nested_path) && !nested.matches(top_path));
     let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn an_app_under_a_symlinked_folder_matches_its_resolved_pid_path() {
+    let root = temp_root("link-target");
+    let real = root.join("real");
+    fake_app(&real, "Linked.app", "com.avocado.linked", Some(("LINKED", "prk4-socket")));
+    let link = root.join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let apps = registry::scan(std::slice::from_ref(&link));
+    assert_eq!(apps.len(), 1);
+    let resolved = fs::canonicalize(real.join("Linked.app")).unwrap();
+    assert!(apps[0].matches(resolved.to_str().unwrap()));
+    assert!(apps[0].matches(link.join("Linked.app").to_str().unwrap()));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn symlinked_folders_and_loops_are_not_walked() {
+    let root = temp_root("links");
+    let elsewhere = temp_root("links-elsewhere");
+    fake_app(&elsewhere, "Far.app", "com.avocado.far", Some(("FAR", "prk4-socket")));
+    std::os::unix::fs::symlink(&elsewhere, root.join("big")).unwrap();
+    fs::create_dir_all(root.join("loop")).unwrap();
+    std::os::unix::fs::symlink(&root, root.join("loop/back")).unwrap();
+    let (bundles, folders) = registry::bundles_and_folders(&root);
+    assert!(bundles.is_empty());
+    assert!(folders.iter().all(|f| !f.starts_with(root.join("big")) && !f.ends_with("back")));
+    assert_eq!(folders.len(), 2, "root and loop only: {folders:?}");
+    let _ = fs::remove_dir_all(root);
+    let _ = fs::remove_dir_all(elsewhere);
 }

@@ -56,10 +56,16 @@ pub struct InstrumentApp {
 
 impl InstrumentApp {
     /// True when `bundle` (a running process's `.app` path) is this app's bundle; the full path, so
-    /// same-named apps in two places are not mixed up.
+    /// same-named apps in two places are not mixed up. Both sides are compared resolved, since the OS
+    /// reports a pid's real path while a scan may have walked a symlinked root.
     pub fn matches(&self, bundle: &str) -> bool {
-        self.bundle == Path::new(bundle)
+        resolved(&self.bundle) == resolved(Path::new(bundle))
     }
+}
+
+/// `path` with symlinks resolved, or `path` itself when it cannot be (missing, no permission).
+fn resolved(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// The hard-coded PRK-4 entry used until a PRK-4 with the marker is installed (DECISIONS #26).
@@ -122,7 +128,7 @@ pub fn scan_report(roots: &[PathBuf]) -> Scan {
 
 /// The `.app` bundles under `root` and every folder scanned on the way (`root` included), down to
 /// [`MAX_DEPTH`] levels. Never descends into a bundle; hidden entries (an installer's `.X.new.app`
-/// temp copy) are skipped.
+/// temp copy) and symlinked folders (a link to `/` or `~`, or a loop, must not fan out) are skipped.
 pub fn bundles_and_folders(root: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let (mut bundles, mut folders) = (Vec::new(), vec![root.to_path_buf()]);
     let mut level = vec![root.to_path_buf()];
@@ -130,13 +136,14 @@ pub fn bundles_and_folders(root: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
         let mut next = Vec::new();
         for dir in &level {
             let Ok(entries) = fs::read_dir(dir) else { continue };
-            for path in entries.flatten().map(|e| e.path()) {
+            for entry in entries.flatten() {
+                let path = entry.path();
                 if path.file_name().and_then(|n| n.to_str()).is_none_or(|n| n.starts_with('.')) {
                     continue;
                 }
                 if path.extension().is_some_and(|e| e == "app") {
                     bundles.push(path);
-                } else if path.is_dir() {
+                } else if entry.file_type().is_ok_and(|t| t.is_dir()) {
                     next.push(path);
                 }
             }
@@ -163,6 +170,8 @@ pub fn folder_stamps(roots: &[PathBuf]) -> Vec<(PathBuf, Option<SystemTime>)> {
 
 /// The instrument declared by `bundle`'s Info.plist, or `None` (no marker, or an invalid one).
 pub fn read_app(bundle: &Path) -> Option<InstrumentApp> {
+    let bundle = resolved(bundle);
+    let bundle = bundle.as_path();
     let plist = bundle.join("Contents/Info.plist");
     // Cheap pre-filter (XML and binary plists both store keys as ASCII): no `plutil` per app.
     let bytes = fs::read(&plist).ok()?;

@@ -73,7 +73,9 @@ order stay SOUND, MIXER, MOD, SEQ, PERFORM, MASTER FX.
 - [x] H18: PRK-4 link additions (BPM, transport, BBD/master offsets; PRK-4 sends no kit name)
   - [x] H18a (prk4): `status`, `transport`/`tap`, global offsets (PRK-4 §51)
   - [x] H18b: home BPM line, Play/SHIFT+Play transport, global macro destinations (DECISIONS #21)
-- [ ] H19: DFAM Companion profile
+- [x] H19: DFAM Companion profile
+  - [x] H19a (DfamCompanion `h19a-hub-link`): link v1 server, hello `DFAM COMPANION`
+  - [x] H19b: DFAM profile, PANEL + STEPS pages (DECISIONS #28)
 
 ## Out of scope for now
 Mapping editor GUI beyond JSON + MIDI Learn; Windows.

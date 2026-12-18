@@ -7,6 +7,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::config::CHOICE_FILE;
+use crate::link::Instance;
 
 /// Longest PRK-4 instance key accepted from the settings file (`<pid>-<instance>`).
 const MAX_KEY_LEN: usize = 64;
@@ -14,7 +15,7 @@ const MAX_KEY_LEN: usize = 64;
 /// An instrument the user can pick.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
-    /// One PRK-4 plugin instance, by link key (`<pid>-<instance>`).
+    /// One linked plugin instance (PRK-4 or DFAM Companion), by link key (`<pid>-<instance>`).
     Prk4(String),
     /// AVOCADO DRUMS over its link.
     Drums,
@@ -49,6 +50,8 @@ pub enum Route {
     Echo,
     /// The PRK-4 profile on this instance.
     Prk4(String),
+    /// The DFAM profile on this DFAM Companion instance ([`for_instances`]).
+    Dfam(String),
     /// The AVOCADO DRUMS pass-through profile.
     Drums,
     /// Release the controller and keep off its ports.
@@ -70,6 +73,15 @@ pub fn resolve(choice: Option<&Target>, prk4: &[String], current: Option<&str>, 
         Some(key) => Route::Prk4(key.clone()),
         None if drums_up => Route::Drums,
         None => Route::Echo,
+    }
+}
+
+/// `route` with a linked instance's profile chosen by its `hello`: a `Route::Prk4` whose key is a
+/// DFAM Companion instance becomes `Route::Dfam` (link keys are shared by both plugins).
+pub fn for_instances(route: Route, instances: &[Instance]) -> Route {
+    match route {
+        Route::Prk4(key) if instances.iter().any(|i| i.key == key && i.is_dfam()) => Route::Dfam(key),
+        other => other,
     }
 }
 

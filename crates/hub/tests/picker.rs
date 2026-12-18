@@ -18,6 +18,7 @@ fn instance(key: &str, track: Option<&str>) -> Instance {
         instance: 1,
         track: track.map(Into::into),
         version: "1".into(),
+        plugin: "PRK-4".into(),
     }
 }
 

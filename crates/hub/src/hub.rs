@@ -84,7 +84,13 @@ impl<P: PortProvider> Hub<P> {
 
     /// Switches to profile `index` on the open connection (ports stay open).
     pub fn switch_profile(&mut self, index: usize) -> bool {
-        let ok = self.profiles.switch_to(index);
+        self.switch_profile_with(index, |_| {})
+    }
+
+    /// Like [`Self::switch_profile`], calling `between` with the old profile's index after it left
+    /// and before the new one enters.
+    pub fn switch_profile_with(&mut self, index: usize, between: impl FnOnce(usize)) -> bool {
+        let ok = self.profiles.switch_to_with(index, between);
         if ok {
             self.status.push(format!("profile {}", self.profiles.name()));
         }

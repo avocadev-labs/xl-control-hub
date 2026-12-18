@@ -49,10 +49,21 @@ impl ProfileManager {
 
     /// Makes profile `index` active, back on the page it was last on. False if out of range.
     pub fn switch_to(&mut self, index: usize) -> bool {
+        self.switch_to_with(index, |_| {})
+    }
+
+    /// Like [`Self::switch_to`], calling `between` with the old profile's index after it left and
+    /// before the new one enters (the runner flushes what `leave` queued there).
+    /// - `index`: the profile to make active.
+    /// - `between`: runs only when the active profile actually changes.
+    ///
+    /// Returns false if `index` is out of range.
+    pub fn switch_to_with(&mut self, index: usize, between: impl FnOnce(usize)) -> bool {
         let ok = index < self.profiles.len();
         if ok {
             if index != self.active {
                 self.profiles[self.active].leave();
+                between(self.active);
             }
             self.active = index;
             let page = self.page();

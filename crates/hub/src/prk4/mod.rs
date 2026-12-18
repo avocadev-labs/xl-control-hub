@@ -110,7 +110,23 @@ impl LinkBridge {
         self.reload_macros = true;
     }
 
-    fn queue_set(&mut self, id: &str, value: f64) {
+    /// Frames pushed since the last call (for profiles outside this module, e.g. DFAM).
+    pub fn take_incoming(&mut self) -> Vec<Value> {
+        std::mem::take(&mut self.incoming)
+    }
+
+    /// True once after [`Self::reconnected`].
+    pub fn take_reconnected(&mut self) -> bool {
+        std::mem::take(&mut self.reconnected)
+    }
+
+    /// Queues a `get` (the param's display text after a `changed`).
+    pub fn queue_get(&mut self, id: &str) {
+        self.gets.push(id.to_owned());
+    }
+
+    /// Queues a `set` (latest value per id wins).
+    pub fn queue_set(&mut self, id: &str, value: f64) {
         match self.sets.iter_mut().find(|(other, _)| other == id) {
             Some(entry) => entry.1 = value,
             None => self.sets.push((id.to_owned(), value)),

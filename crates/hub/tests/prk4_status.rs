@@ -189,6 +189,12 @@ fn refused_voiceless_offset_rolls_back() {
     }
     profile.tick(now);
     assert!(profile.leds(PERFORM).contains(&(reset_all_button(), VOICE_COLOURS[0])), "global still pending");
+    // A refusal rolls back only its own cell (issue #7): master_send is still pending.
+    bridge
+        .borrow_mut()
+        .push(json!({"type": "error", "message": "refused", "request": global_offset("bbd_feedback", 0.4)}));
+    profile.tick(now);
+    assert!(profile.leds(PERFORM).contains(&(reset_all_button(), VOICE_COLOURS[0])), "master_send still pending");
     bridge
         .borrow_mut()
         .push(json!({"type": "error", "message": "refused", "request": global_offset("master_send", 0.5)}));

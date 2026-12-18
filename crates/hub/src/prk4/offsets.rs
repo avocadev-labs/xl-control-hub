@@ -115,6 +115,19 @@ impl OffsetState {
         reverted
     }
 
+    /// PRK-4 refused our request for cell (`v`, `p`) only (issue #7): it shows the last report
+    /// again, the voice's other pending cells stay; `true` if something was reverted.
+    pub fn refused_cell(&mut self, v: usize, p: usize) -> bool {
+        let Some(cell) = self.pending.get_mut(v).and_then(|cells| cells.get_mut(p)) else {
+            return false;
+        };
+        if cell.take().is_none() {
+            return false;
+        }
+        self.shown[v][p] = self.reported[v][p];
+        true
+    }
+
     /// Cells PRK-4 has not confirmed within `PRK4_MUTE_PENDING` of `now` take its last report;
     /// `true` if any.
     pub fn expire(&mut self, now: Instant) -> bool {

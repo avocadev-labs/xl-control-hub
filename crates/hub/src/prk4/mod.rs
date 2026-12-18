@@ -31,7 +31,7 @@ use avocado_display::canvas::Canvas;
 use avocado_hal::{Bitmap, ControlId, InputEvent, Nav, Rgb};
 use serde_json::{Value, json};
 
-use crate::config::{OLED_OVERLAY_HOLD, PAGE_BANNER_HOLD, PRK4_PENDING_SET, TOUCH_STALE, TRIG_FLASH};
+use crate::config::{KNOB_LED_FLOOR, OLED_OVERLAY_HOLD, PAGE_BANNER_HOLD, PRK4_PENDING_SET, TOUCH_STALE, TRIG_FLASH};
 use crate::profile::{Action, Profile};
 use control_all::{ControlAll, Press};
 use gfx::FilterKind;
@@ -315,7 +315,7 @@ impl Prk4Profile {
                     return;
                 }
                 if request["type"] == "offset" && request["voice"].is_null() {
-                    if self.offsets.refused(GLOBAL) {
+                    if self.offset_refused(GLOBAL, request) {
                         self.offsets_reverted();
                     }
                     return;
@@ -336,7 +336,8 @@ impl Prk4Profile {
                         self.routes.refused(v);
                     }
                     Some("step" | "track") => self.seq.refused(v),
-                    Some("offset" | "offset_reset") if self.offsets.refused(v) => self.offsets_reverted(),
+                    Some("offset") if self.offset_refused(v, request) => self.offsets_reverted(),
+                    Some("offset_reset") if self.offsets.refused(v) => self.offsets_reverted(),
                     _ => {}
                 }
             }
@@ -566,6 +567,16 @@ impl Prk4Profile {
         }
     }
 
+    /// PRK-4 refused our `offset` `request` for row `row`: reverts the cell its `param` names, or
+    /// the whole row when the echo names none we know; `true` if something was reverted.
+    fn offset_refused(&mut self, row: usize, request: &Value) -> bool {
+        let param = request["param"].as_str();
+        match (0..routes::DESTS.len()).find(|&p| Some(perform::param_name(row, p)) == param) {
+            Some(p) => self.offsets.refused_cell(row, p),
+            None => self.offsets.refused(row),
+        }
+    }
+
     /// MASTER FX MUTE all / Unmute all. Ignored until PRK-4 reported its mutes.
     fn on_master_button(&mut self, button: MasterButton) {
         let (true, Some(now)) = (self.mutes.known(), self.now) else {
@@ -573,7 +584,9 @@ impl Prk4Profile {
         };
         let on = button == MasterButton::MuteAll;
         let requests = self.mutes.set_all(on, now);
-        self.say(if on { "ALL MUTE ON" } else { "ALL MUTE OFF" }.to_owned());
+        if !requests.is_empty() {
+            self.say(if on { "ALL MUTE ON" } else { "ALL MUTE OFF" }.to_owned());
+        }
         let mut bridge = self.bridge.borrow_mut();
         for (k, on) in requests {
             bridge.requests.push(json!({"type": "mute", "voice": k + 1, "on": on}));
@@ -1363,7 +1376,7 @@ impl Prk4Profile {
             return Some(match control {
                 _ if is_switch(param) && self.value(param)? < 0.5 => colour.scaled(MUTED_DIM),
                 ControlId::Encoder { .. } if colour == MASTER_COLOUR && !is_switch(param) => {
-                    colour.scaled((0.15 + 0.85 * self.value(param)?) as f32)
+                    colour.scaled((KNOB_LED_FLOOR + (1.0 - KNOB_LED_FLOOR) * self.value(param)?) as f32)
                 }
                 _ => colour,
             });
@@ -1384,7 +1397,7 @@ impl Prk4Profile {
             #[allow(clippy::cast_possible_truncation)]
             ControlId::Encoder { .. } => {
                 let value = self.value(target.param())?;
-                Some(colour.scaled((0.15 + 0.85 * value) as f32))
+                Some(colour.scaled((KNOB_LED_FLOOR + (1.0 - KNOB_LED_FLOOR) * value) as f32))
             }
             _ => Some(colour),
         }

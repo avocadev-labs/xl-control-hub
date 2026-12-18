@@ -13,7 +13,7 @@ use super::routes::DESTS;
 use super::screen::Grid;
 use super::seq::{self, Row, SETTINGS, STEP_OPTIONS};
 use super::{MUTED_DIM, Prk4Profile};
-use crate::config::TRIG_FLASH;
+use crate::config::{KNOB_LED_FLOOR, TRIG_FLASH};
 
 /// SEQ menu colour (approved mock-up): row-2 track settings.
 pub const SEQ_COLOUR: Rgb = Rgb(0x5f, 0xd3, 0x8a);
@@ -389,7 +389,7 @@ impl Prk4Profile {
                 let id = param_id(DESTS[usize::from(col)], self.seq.voice);
                 let locked = held && self.seq.held.iter().any(|&s| row.steps[s].locks[usize::from(col)].is_some());
                 #[allow(clippy::cast_possible_truncation)]
-                let level = self.value(&id).map_or(MUTED_DIM, |v| (0.15 + 0.85 * v) as f32);
+                let level = self.value(&id).map_or(MUTED_DIM, |v| (KNOB_LED_FLOOR + (1.0 - KNOB_LED_FLOOR) * v) as f32);
                 Some(if locked { Rgb::WHITE } else { colour.scaled(level) })
             }
             ControlId::Encoder { row: 1, col } if held => STEP_OPTIONS.get(usize::from(col)).map(|_| SEQ_COLOUR),

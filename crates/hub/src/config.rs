@@ -99,3 +99,6 @@ pub const SNAPSHOT_PERIOD: Duration = Duration::from_millis(66);
 
 /// Status and error lines a snapshot keeps for the diagnostics panel.
 pub const SNAPSHOT_LOG_LINES: usize = 30;
+
+/// LED brightness of a knob at value 0; full value lights it fully (issue #8 named it).
+pub const KNOB_LED_FLOOR: f64 = 0.15;

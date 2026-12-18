@@ -214,3 +214,22 @@ fn unconfirmed_offset_times_out_and_outside_value_is_accepted() {
         vec![json!({"type": "offset", "voice": 1, "param": "cut", "value": 130.0 / 256.0})]
     );
 }
+
+/// Issue #7: a refused `offset` rolls back only the refused cell, not the voice's other pending ones.
+#[test]
+fn refused_offset_reverts_only_its_cell() {
+    let (mut profile, bridge, now) = known();
+    profile.handle(PERFORM, &InputEvent::Relative { id: enc(0, 0), delta: 10 });
+    profile.handle(PERFORM, &InputEvent::Relative { id: enc(1, 0), delta: 10 });
+    let sent = bridge.borrow_mut().take_requests();
+    assert_eq!(sent.len(), 2, "cut and drive pending");
+    bridge.borrow_mut().push(json!({"type": "error", "message": "busy", "request": sent[0]}));
+    profile.tick(now);
+    assert!(profile.leds(PERFORM).contains(&(btn(1, 1), VOICE_COLOURS[0])), "drive stays shown");
+    profile.handle(PERFORM, &InputEvent::Relative { id: enc(1, 0), delta: 1 });
+    assert_eq!(
+        bridge.borrow_mut().take_requests(),
+        vec![json!({"type": "offset", "voice": 1, "param": "drive", "value": 22.0 / 256.0})],
+        "drive keeps counting from its pending value"
+    );
+}

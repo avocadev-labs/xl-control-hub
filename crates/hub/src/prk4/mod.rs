@@ -871,7 +871,7 @@ impl Prk4Profile {
         let request = if self.shift {
             status::tap_request()
         } else {
-            let play = !self.pending_play.unwrap_or_else(|| self.status.is_some_and(|s| s.playing));
+            let play = !self.pending_play.unwrap_or_else(|| self.status.as_ref().is_some_and(|s| s.playing));
             self.pending_play = Some(play);
             status::transport_request(play)
         };
@@ -1467,7 +1467,7 @@ impl Prk4Profile {
                 (screen::home_info(linked, muted), None)
             };
             let strip = muted.filter(|_| page != SEQ).map(|muted| Strip { muted, solo: self.mutes.solo() });
-            let tempo = self.status.filter(|_| linked && page != SEQ).map(status::info);
+            let tempo = self.status.as_ref().filter(|_| linked && page != SEQ).map(status::info);
             Screen::Home { title: screen::page_title(page), info, tempo, strip, grid, linked }
         }
     }

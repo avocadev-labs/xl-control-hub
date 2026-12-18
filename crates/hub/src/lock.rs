@@ -85,7 +85,9 @@ pub fn wait_for_release(
         }
         if !warned && start.elapsed() >= warn_after {
             warned = true;
-            status("AVOCADO DRUMS still holds the Launch Control XL 3 (not responding?); waiting for it to let go");
+            status(
+                "LAUNCHCONTROL DRUMS still holds the Launch Control XL 3 (not responding?); waiting for it to let go",
+            );
         }
         std::thread::sleep(poll);
     }

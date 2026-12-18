@@ -37,7 +37,7 @@ impl DrumsProfile {
 
 impl Profile for DrumsProfile {
     fn name(&self) -> &str {
-        "AVOCADO DRUMS"
+        "LAUNCHCONTROL DRUMS"
     }
 
     fn pages(&self) -> &[&'static str] {

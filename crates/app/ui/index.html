@@ -216,7 +216,7 @@ function renderDiag() {
   const line = t => { diag.append(el('div', '', t)); };
   line('App ' + (d ? d.version : '?'));
   if (s) {
-    line('AVOCADO DRUMS link: ' + (s.drumsUp ? 'up' : 'down'));
+    line('LAUNCHCONTROL DRUMS link: ' + (s.drumsUp ? 'up' : 'down'));
     if (!s.instances.length) line('PRK-4 link: no instances');
     s.instances.forEach(i => line('PRK-4 ' + i.label + ' (' + i.key + ') v' + i.version + (i.key === s.picked ? ' · linked' : '')));
   }

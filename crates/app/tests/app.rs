@@ -59,7 +59,7 @@ fn ipc_rejects_anything_else() {
 fn menu_lists_choices_with_the_current_one_checked() {
     let snapshot = json!({
         "connected": true, "handedBack": null, "profile": "PRK-4", "choice": "drums",
-        "choices": [{"id": "auto", "label": "Automatic"}, {"id": "drums", "label": "AVOCADO DRUMS"}, {"bad": 1}],
+        "choices": [{"id": "auto", "label": "Automatic"}, {"id": "drums", "label": "LAUNCHCONTROL DRUMS"}, {"bad": 1}],
     });
     let entries = menu::entries(Some(&snapshot), None);
     assert_eq!(entries[0], Entry::Info("Launch Control XL 3: connected · PRK-4".into()));

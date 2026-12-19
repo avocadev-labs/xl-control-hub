@@ -29,10 +29,10 @@ pub struct Entry {
 
 impl Entry {
     /// A PRK-4 instance, named by its host track when the link reports one, else by pid;
-    /// a DFAM Companion instance as `DFAM COMPANION`.
+    /// a DFAM Companion or QUASAR-23 instance by its plugin name.
     pub fn prk4(instance: &Instance) -> Self {
         let label = match &instance.track {
-            _ if instance.is_dfam() => instance.plugin.clone(),
+            _ if instance.is_dfam() || instance.is_quasar() => instance.plugin.clone(),
             Some(track) => format!("PRK-4 \"{track}\""),
             None => format!("PRK-4 pid {}", instance.pid),
         };

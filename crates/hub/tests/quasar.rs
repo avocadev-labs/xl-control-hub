@@ -1,15 +1,19 @@
 //! QUASAR-23 profile (H20b): `hello` accepted, page mapping as the approved mock-up, set/changed
-//! round trip and voice triggers through a fake link bridge, mute and switch buttons.
+//! round trip and voice triggers through a fake link bridge, mute and switch buttons; routing,
+//! picker entry, Automatic and the settings file (H20c).
 
 use std::cell::RefCell;
 use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
 use avocado_hal::{ControlId, InputEvent, Rgb};
 use serde_json::{Value, json};
 use xl_control_hub::Profile;
-use xl_control_hub::link::{LinkClient, write_frame};
+use xl_control_hub::choice::{self, Route, Target, for_instances, resolve};
+use xl_control_hub::link::{Instance, LinkClient, write_frame};
+use xl_control_hub::picker;
 use xl_control_hub::prk4::{LinkBridge, SharedBridge};
 use xl_control_hub::quasar::QuasarProfile;
 use xl_control_hub::quasar::mapping::{Button, MIX, MOD, button, colour, param};
@@ -39,6 +43,34 @@ fn quasar_hello_is_accepted() {
     thread.join().expect("server");
     assert!(client.instance.is_quasar());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn instance(key: &str, plugin: &str) -> Instance {
+    Instance {
+        key: key.into(),
+        path: PathBuf::from(format!("/tmp/{key}.sock")),
+        pid: 42,
+        instance: 1,
+        track: None,
+        version: "0.1".into(),
+        plugin: plugin.into(),
+    }
+}
+
+#[test]
+fn quasar_is_routed_listed_and_picked_automatically() {
+    let list = [instance("1-1", "PRK-4"), instance("1-2", "DFAM COMPANION"), instance("1-3", "QUASAR-23")];
+    assert_eq!(for_instances(Route::Prk4("1-3".into()), &list), Route::Quasar("1-3".into()));
+    assert_eq!(for_instances(Route::Prk4("1-2".into()), &list), Route::Dfam("1-2".into()));
+    let labels: Vec<String> = picker::entries(&list, false).into_iter().map(|e| e.label).collect();
+    assert_eq!(labels[2], "QUASAR-23");
+    // QUASAR alone: Automatic picks it.
+    let only = [instance("1-3", "QUASAR-23")];
+    let keys: Vec<String> = only.iter().map(|i| i.key.clone()).collect();
+    assert_eq!(for_instances(resolve(None, &keys, None, false), &only), Route::Quasar("1-3".into()));
+    // The settings file keeps the link-key form PRK-4 and DFAM use, so old files still load.
+    let picked = Target::Prk4("1-3".into());
+    assert_eq!(choice::parse(&choice::serialize(Some(&picked))), Some(picked));
 }
 
 #[test]

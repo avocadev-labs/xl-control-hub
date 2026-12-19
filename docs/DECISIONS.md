@@ -305,6 +305,7 @@
     today's `q23-params` order, so a reorder there must update `mapping.rs`. MIX's Mute buttons
     toggle a voice's `recplay` between MUTE and PLAY (QUASAR serves no `mute`). Mock-up controls with no
     QUASAR param stay dark: BD/HHT `k2b ext`/`k3b ext` (jacks), BD Add/Del, LFO wave button (`lfo.wave` is a knob), row 2 Rec/Play, Bank,
-    Clk reset. The OLED writes `>` for the mock-up's `▸` (ASCII font). Until H20c gives it a route,
-    QUASAR instances are dropped from the session's instance list, so neither the picker nor Automatic
-    can send the PRK-4 profile to QUASAR.
+    Clk reset. The OLED writes `>` for the mock-up's `▸` (ASCII font). H20c routes it like DFAM:
+    `Route::Quasar` from the instance's `hello`, its own bridge and profile slot; the choice file keeps
+    the link-key form (`prk4:<key>`, no new keyword) so old settings files load unchanged. The menu puts
+    QUASAR-23 under DFAM COMPANION, greyed "QUASAR-23 not running" while none is linked.

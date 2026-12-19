@@ -45,7 +45,7 @@ impl Instance {
         self.plugin == DFAM_PLUGIN
     }
 
-    /// True for a QUASAR-23 instance (QUASAR profile; picker entry is H20c).
+    /// True for a QUASAR-23 instance (QUASAR-23 profile).
     pub fn is_quasar(&self) -> bool {
         self.plugin == QUASAR_PLUGIN
     }

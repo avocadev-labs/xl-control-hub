@@ -36,3 +36,26 @@ Status: not yet run
 6. Quit, restart the Hub: it stays handed back (remembered) and never opens the DAW ports (Live
    keeps its LEDs, no flicker). With the Hub running, `xl-control-hub --pick auto` in another terminal
    prints "saved" and the Hub takes the device back within a second; `--pick ableton` hands it back.
+
+# H20c hardware check: LCXL3 + QUASAR-23 standalone
+
+Status: not yet run
+
+1. Hub running, QUASAR not running: the XL menu shows "QUASAR-23 not running" greyed out, directly
+   under DFAM COMPANION; the OLED picker (Mode) has no QUASAR-23 line.
+2. In `~/github/QUASAR-23` run `cargo run --release -p q23-standalone`. Within about 2 s the menu
+   entry becomes a pickable "QUASAR-23" and the OLED picker lists it under the same name.
+3. With no PRK-4 / DFAM running and Instrument = Automatic, the Hub picks QUASAR-23 by itself
+   (status line `connected · QUASAR-23`, Hub window shows its pages and live OLED/LEDs).
+4. Pick QUASAR-23 from the menu, then from the OLED picker: both switch to it, the choice is remembered
+   across a Hub restart.
+5. Page ◂ ▸ walk every QUASAR page as in `docs/mockups/quasar-profile.html`; each encoder and fader moves
+   the matching QUASAR control (watch the QUASAR window), and moving it in QUASAR updates the OLED value.
+6. Trigger buttons fire BD, BASS, SD, HHT; mute/switch buttons toggle; LEDs show the mock-up colours
+   and only change on change (MIDI monitor quiet while idle).
+7. While the Hub owns the controller (`hub.lock` present), QUASAR ignores the LCXL3's own MIDI input:
+   no double moves or double triggers. Quit the Hub: QUASAR takes LCXL3 input again.
+8. Quit QUASAR while picked: the Hub falls back (Automatic order) and the menu line greys out again;
+   restart it and the remembered choice takes over again.
+9. Export settings with QUASAR-23 picked, pick something else, import: QUASAR-23 is picked again
+   (same key while that QUASAR run stays up).

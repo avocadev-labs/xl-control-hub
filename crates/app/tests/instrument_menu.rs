@@ -323,3 +323,23 @@ fn the_worker_maps_each_pid_to_its_app() {
         std::thread::sleep(FAST);
     }
 }
+
+fn infos(entries: &[Entry]) -> Vec<String> {
+    entries.iter().filter_map(|e| if let Entry::Info(t) = e { Some(t.clone()) } else { None }).collect()
+}
+
+#[test]
+fn quasar_sits_under_dfam_and_is_greyed_out_while_not_running() {
+    let apps = registry::with_fallback(vec![app("DFAM COMPANION", "com.avocado.dfam", "/Applications/DFAM.app")]);
+    let entries = menu::entries(Some(&snapshot(&[], "auto")), None, &apps, &|_| None);
+    let at = entries.iter().position(|e| *e == Entry::Info("QUASAR-23 not running".into())).expect("greyed line");
+    assert!(matches!(&entries[at - 1], Entry::Pick { label, .. } if label == "DFAM COMPANION"));
+
+    let snap = snapshot(&[("7-1", "PRK-4 \"Bass\""), ("8-1", "QUASAR-23")], "prk4:8-1");
+    let entries = menu::entries(Some(&snap), None, &apps, &|_| None);
+    let labels: Vec<String> = picks(&entries).into_iter().map(|p| p.1).collect();
+    let dfam = labels.iter().position(|l| l == "DFAM COMPANION").expect("dfam");
+    assert_eq!(labels[dfam + 1], "QUASAR-23");
+    assert!(picks(&entries).contains(&pick("pick:prk4:8-1", "QUASAR-23", true)));
+    assert!(!infos(&entries).iter().any(|t| t.contains("not running")));
+}

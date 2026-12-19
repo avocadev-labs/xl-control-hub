@@ -119,6 +119,7 @@ struct Rig {
     prk4: SharedBridge,
     dfam: SharedBridge,
     quasar: SharedBridge,
+    lira: SharedBridge,
     service: LinkService,
     links: Links,
     logs: [RequestLog; 2],
@@ -133,25 +134,27 @@ impl Rig {
         let prk4: SharedBridge = Rc::new(RefCell::new(LinkBridge::default()));
         let dfam: SharedBridge = Rc::new(RefCell::new(LinkBridge::default()));
         let quasar: SharedBridge = Rc::new(RefCell::new(LinkBridge::default()));
+        let lira: SharedBridge = Rc::new(RefCell::new(LinkBridge::default()));
         let profiles = ProfileManager::new(vec![
             Box::new(EchoProfile::default()),
             Box::new(Leaver(Rc::clone(&prk4))),
             Box::new(EchoProfile::default()),
             Box::new(Leaver(Rc::clone(&dfam))),
             Box::new(Leaver(Rc::clone(&quasar))),
+            Box::new(Leaver(Rc::clone(&lira))),
         ])
         .expect("profiles");
         let service = LinkService::start(dir).expect("start");
         let mut links = Links::default();
         wait(&service, &mut links, |l| l.instances.len() == 2);
-        Self { hub: Hub::new(Absent, profiles), prk4, dfam, quasar, service, links, logs, keys }
+        Self { hub: Hub::new(Absent, profiles), prk4, dfam, quasar, lira, service, links, logs, keys }
     }
 
     fn apply(&mut self, route: &Route) {
         let mut router = LinkRouter {
             link: Some(&self.service),
             links: &mut self.links,
-            bridges: [&self.prk4, &self.dfam, &self.quasar],
+            bridges: [&self.prk4, &self.dfam, &self.quasar, &self.lira],
         };
         runner::apply_route(&mut self.hub, route, &mut router);
     }

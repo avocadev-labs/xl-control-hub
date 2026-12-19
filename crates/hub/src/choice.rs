@@ -15,7 +15,7 @@ const MAX_KEY_LEN: usize = 64;
 /// An instrument the user can pick.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
-    /// One linked plugin instance (PRK-4, DFAM Companion or QUASAR-23), by link key (`<pid>-<instance>`).
+    /// One linked plugin instance (PRK-4, DFAM Companion, QUASAR-23 or LIRA-8), by link key (`<pid>-<instance>`).
     Prk4(String),
     /// AVOCADO DRUMS over its link.
     Drums,
@@ -54,6 +54,8 @@ pub enum Route {
     Dfam(String),
     /// The QUASAR-23 profile on this QUASAR-23 instance ([`for_instances`]).
     Quasar(String),
+    /// The LIRA-8 profile on this LIRA-8 instance ([`for_instances`]).
+    Lira(String),
     /// The AVOCADO DRUMS pass-through profile.
     Drums,
     /// Release the controller and keep off its ports.
@@ -79,13 +81,14 @@ pub fn resolve(choice: Option<&Target>, prk4: &[String], current: Option<&str>, 
 }
 
 /// `route` with a linked instance's profile chosen by its `hello`: a `Route::Prk4` whose key is a
-/// DFAM Companion instance becomes `Route::Dfam`, a QUASAR-23 one `Route::Quasar` (link keys are
+/// DFAM Companion instance becomes `Route::Dfam`, a QUASAR-23 one `Route::Quasar`, a LIRA-8 one `Route::Lira` (link keys are
 /// shared by all linked plugins).
 pub fn for_instances(route: Route, instances: &[Instance]) -> Route {
     match route {
         Route::Prk4(key) => match instances.iter().find(|i| i.key == key) {
             Some(i) if i.is_dfam() => Route::Dfam(key),
             Some(i) if i.is_quasar() => Route::Quasar(key),
+            Some(i) if i.is_lira() => Route::Lira(key),
             _ => Route::Prk4(key),
         },
         other => other,

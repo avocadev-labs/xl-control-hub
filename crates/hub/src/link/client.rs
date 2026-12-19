@@ -28,7 +28,7 @@ pub struct Instance {
     /// Host track name, when the plugin knows it.
     pub track: Option<String>,
     pub version: String,
-    /// The `hello`'s `plugin`: [`PRK4_PLUGIN`], [`DFAM_PLUGIN`] or [`QUASAR_PLUGIN`] (decides the Hub profile).
+    /// The `hello`'s `plugin`: [`PRK4_PLUGIN`], [`DFAM_PLUGIN`], [`QUASAR_PLUGIN`] or [`LIRA_PLUGIN`] (decides the Hub profile).
     pub plugin: String,
 }
 
@@ -38,6 +38,8 @@ pub const PRK4_PLUGIN: &str = "PRK-4";
 pub const DFAM_PLUGIN: &str = "DFAM COMPANION";
 /// `hello` `plugin` of the QUASAR-23 standalone (its link v1 server, QUASAR D-13; DECISIONS #30).
 pub const QUASAR_PLUGIN: &str = "QUASAR-23";
+/// `hello` `plugin` of the LIRA-8 standalone (its link v1 server, LIRA-8 plan L1; DECISIONS #32).
+pub const LIRA_PLUGIN: &str = "LIRA-8";
 
 impl Instance {
     /// True for a DFAM Companion instance (DFAM profile instead of PRK-4's).
@@ -48,6 +50,11 @@ impl Instance {
     /// True for a QUASAR-23 instance (QUASAR-23 profile).
     pub fn is_quasar(&self) -> bool {
         self.plugin == QUASAR_PLUGIN
+    }
+
+    /// True for a LIRA-8 instance (LIRA-8 profile).
+    pub fn is_lira(&self) -> bool {
+        self.plugin == LIRA_PLUGIN
     }
 
     /// The pid from the socket name (`<pid>-<instance>`), which the stale rule checks; 0 if the
@@ -107,7 +114,7 @@ fn is_reply(frame: &Value) -> bool {
 
 impl LinkClient {
     /// Connects and reads `hello`. Fails when nobody listens (stale file), the reply is not a
-    /// PRK-4, DFAM Companion or QUASAR-23 hello, or its protocol version differs.
+    /// PRK-4, DFAM Companion, QUASAR-23 or LIRA-8 hello, or its protocol version differs.
     pub fn connect(path: &Path) -> io::Result<Self> {
         let mut stream = UnixStream::connect(path)?;
         stream.set_read_timeout(Some(LINK_TIMEOUT))?;
@@ -152,7 +159,8 @@ impl LinkClient {
 }
 
 fn parse_hello(path: &Path, hello: &Value) -> Option<Instance> {
-    let plugin = hello["plugin"].as_str().filter(|p| [PRK4_PLUGIN, DFAM_PLUGIN, QUASAR_PLUGIN].contains(p))?;
+    let plugin =
+        hello["plugin"].as_str().filter(|p| [PRK4_PLUGIN, DFAM_PLUGIN, QUASAR_PLUGIN, LIRA_PLUGIN].contains(p))?;
     if hello["type"] != "hello" {
         return None;
     }

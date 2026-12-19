@@ -17,6 +17,8 @@ pub const PICK_PREFIX: &str = "pick:";
 /// Prefix of the always-present entry of an instrument app whose standalone is not linked; the
 /// rest is its bundle id (launch it). Looked up again in the app list on click.
 pub const LAUNCH_PREFIX: &str = "launch:";
+/// The picker label of a QUASAR-23 instance (its `hello` plugin name).
+const QUASAR_LABEL: &str = "QUASAR-23";
 
 /// One menu line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,7 +123,24 @@ fn instrument_entries(
         checked: false,
     });
     picks.splice(at..at, launches.collect::<Vec<_>>());
+    place_quasar(&mut picks, at);
     picks
+}
+
+/// Moves the QUASAR-23 picks directly under the DFAM entry (approved design H20a; right after
+/// Automatic, at `first`, when DFAM is not listed), or puts a greyed-out "not running" line there
+/// while no QUASAR-23 instance is linked.
+fn place_quasar(picks: &mut Vec<Entry>, first: usize) {
+    let is_quasar = |e: &Entry| matches!(e, Entry::Pick { label, .. } if label == QUASAR_LABEL);
+    let quasar: Vec<Entry> = picks.iter().filter(|e| is_quasar(e)).cloned().collect();
+    picks.retain(|e| !is_quasar(e));
+    let dfam = picks.iter().rposition(|e| matches!(e, Entry::Pick { label, .. } if label.starts_with("DFAM")));
+    let at = dfam.map_or(first, |i| i + 1).min(picks.len());
+    if quasar.is_empty() {
+        picks.insert(at, Entry::Info(format!("{QUASAR_LABEL} not running")));
+    } else {
+        picks.splice(at..at, quasar);
+    }
 }
 
 /// The app a launch entry id names, if it is still in `apps`.

@@ -1,0 +1,71 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QUASAR-23 in XL Control Hub</title>
+<meta name="claude:search" content="Mock-up of a new QUASAR-23 drum machine profile for a Launch Control XL 3 controller hub. Shows the menu bar instrument list with the new entry and clickable pages mapping knobs, faders and buttons to drum voices. Resembles a hardware controller template sheet.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#eee);--mut:light-dark(#666,#999);--red:#e4002b;--dev:#1b1b1d;--cell:#2a2a2e}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Archivo",system-ui,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:auto;padding:24px 16px;border-top:6px solid var(--red)}
+h1{font-size:clamp(28px,4vw,44px);line-height:1.05;margin:0 0 8px;font-weight:800}
+p{max-width:70ch;margin:0 0 16px}
+.wrap{display:grid;grid-template-columns:minmax(0,260px) minmax(0,1fr);gap:24px;align-items:start}
+@media(max-width:800px){.wrap{grid-template-columns:minmax(0,1fr)}}
+.menu{background:#2b2b2e;color:#eee;border-radius:12px;padding:8px 0;font-size:15px}
+.menu div{padding:5px 16px}.menu .h{color:#888}.menu hr{border:0;border-top:1px solid #555;margin:6px 12px}
+.menu .new{background:var(--red);color:#fff;font-weight:700}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.tabs button{font:inherit;font-size:15px;min-height:44px;padding:0 16px;border:2px solid var(--ink);background:none;color:var(--ink);cursor:pointer}
+.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.dev{background:var(--dev);color:#eee;padding:14px;border-radius:10px}
+.oled{background:#000;color:#9cf;font:13px ui-monospace,monospace;padding:8px;margin-bottom:10px;border:1px solid #333}
+.row{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px;margin-bottom:6px}
+.c{background:var(--cell);border-radius:6px;padding:6px 3px;text-align:center;font-size:13px;line-height:1.2;min-height:58px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
+.c i{width:22px;height:22px;border-radius:50%;border:3px solid var(--k,#777)}
+.c.f{min-height:96px}.c.f i{width:8px;height:44px;border-radius:3px;border:0;background:var(--k,#777)}
+.c.b i{width:26px;height:10px;border-radius:2px;border:0;background:var(--k,#444)}
+.c.e{opacity:.35}
+.lab{font-size:13px;color:#aaa;margin:8px 0 4px}
+ul{padding-left:20px}
+</style></head><body><main>
+<h1>QUASAR-23 in XL Control Hub</h1>
+<p>QUASAR-23 becomes one more instrument in the hub's menu. Picking it lets the Launch Control XL 3 play the standalone QUASAR app. Use Page ◂ ▸ or the tabs below to see each page. The 8 faders stay the same on every page.</p>
+<div class="wrap">
+<div><div class="lab">Menu bar (new entry in red)</div><div class="menu">
+<div class="h">Launch Control XL 3: connected</div><hr><div class="h">Instrument</div>
+<div>Automatic</div><div>DFAM COMPANION</div><div class="new">QUASAR-23</div><div>PRK-4</div><div>LAUNCHCONTROL DRUMS</div><div>ABLETON LIVE</div><div>GENERIC MIDI</div><hr><div>Open Hub window…</div><div>Quit</div></div>
+<ul><li>Shown greyed out, with "QUASAR-23 not running", until the app is open.</li><li>Automatic picks it when QUASAR is the only instrument app running.</li></ul></div>
+<div><div class="tabs" id="tabs"></div><div class="dev" id="dev"></div></div>
+</div></main>
+<script>{
+const V={BD:"#e4002b",BASS:"#ff9f1c",SD:"#2ec4b6",HHT:"#ffe600",FX:"#9b5de5",MOD:"#4cc9f0",MIX:"#ddd"};
+const fad=[["BD vol","BD"],["BASS vol","BASS"],["SD vol","SD"],["HHT vol","HHT"],["Drive","FX"],["Delay lvl","FX"],["Reverb lvl","FX"],["Master","MIX"]];
+const voice=(v,a,b)=>[[["Pitch k2a",v],["k2b",v],["k3a",v],["k3b",v],[a[0],v],[a[1],v],["FX send",v],["Vol",v]],
+ [["Attack",v],["Release",v],["Att 1","MOD"],["Att 2","MOD"],["LFO freq","MOD"],["LFO amt","MOD"],["Drive","FX"],["Dist mix","FX"]],
+ [["Delay time","FX"],["Feedback","FX"],["Tune","FX"],["Clk mod","FX"],["Att 3","MOD"],["Att 4","MOD"],["Tempo","MIX"],["Clk amt","MIX"]],b];
+const trig=[["Trig BD","BD"],["Trig BASS","BASS"],["Trig SD","SD"],["Trig HHT","HHT"],["Rec/Play","MIX"],["Bank","MIX"],["Clk reset","MIX"],["Shift","MIX"]];
+const P={
+MIX:[[["BD FX","BD"],["BASS FX","BASS"],["SD FX","SD"],["HHT FX","HHT"],["Delay time","FX"],["Feedback","FX"],["Delay lvl","FX"],["Reverb lvl","FX"]],
+ [["BD att","BD"],["BASS att","BASS"],["SD att","SD"],["HHT att","HHT"],["LFO freq","MOD"],["LFO amt","MOD"],["Tempo","MIX"],["Clk amt","MIX"]],
+ [["BD rel","BD"],["BASS rel","BASS"],["SD rel","SD"],["HHT rel","HHT"],["Drive","FX"],["Dist mix","FX"],["S&H freq","MOD"],["Master","MIX"]],
+ [["Mute BD","BD"],["Mute BASS","BASS"],["Mute SD","SD"],["Mute HHT","HHT"],["","MIX"],["","MIX"],["","MIX"],["","MIX"]]],
+BD:voice("BD",["k2b ext","k3b ext"],[["Rec/Play","BD"],["Add","BD"],["Del","BD"],["",""],["",""],["",""],["",""],["",""]]),
+BASS:voice("BASS",["Shape","Warp"],[["Mode CV","BASS"],["Mode MIDI","BASS"],["Mode PRC","BASS"],["Rec/Play","BASS"],["",""],["",""],["",""],["",""]]),
+SD:voice("SD",["Tune","Noise amt"],[["Rec/Play","SD"],["",""],["",""],["",""],["",""],["",""],["",""],["",""]]),
+HHT:voice("HHT",["k2b ext","k3b ext"],[["Rec/Play","HHT"],["",""],["",""],["",""],["",""],["",""],["",""],["",""]]),
+MOD:[[["LFO freq","MOD"],["LFO amt","MOD"],["Att 1","MOD"],["Att 2","MOD"],["Att 3","MOD"],["Att 4","MOD"],["S&H freq","MOD"],["Tempo","MIX"]],
+ [["FX time","FX"],["FX feedbk","FX"],["FX tune","FX"],["Clk mod","FX"],["Delay lvl","FX"],["Reverb lvl","FX"],["Drive","FX"],["Dist mix","FX"]],
+ [["Clk amt","MIX"],["","MIX"],["","MIX"],["","MIX"],["","MIX"],["","MIX"],["","MIX"],["Master","MIX"]],
+ [["LFO wave","MOD"],["LFO LOW","MOD"],["LFO MID","MOD"],["LFO HI","MOD"],["S&H len","MOD"],["FX route","FX"],["FX mode","FX"],["Clk src","MIX"]]]};
+const names=Object.keys(P);let cur=0;
+const cell=(c,k)=>`<div class="c ${k}${c[0]?'':' e'}" style="--k:${V[c[1]]||'#444'}"><i></i>${c[0]||'–'}</div>`;
+const row=(r,k)=>`<div class="row">${r.map(c=>cell(c,k)).join('')}</div>`;
+function draw(){const p=P[names[cur]];
+document.getElementById('tabs').innerHTML=names.map((n,i)=>`<button aria-pressed="${i==cur}" data-i="${i}">${n}</button>`).join('');
+document.getElementById('dev').innerHTML=`<div class="oled">QUASAR-23 ▸ ${names[cur]}  (${cur+1}/${names.length})   Page ◂ ▸</div>
+<div class="lab">Knob rows 1–3</div>${row(p[0],'')}${row(p[1],'')}${row(p[2],'')}
+<div class="lab">Faders (same on every page)</div>${row(fad,'f')}
+<div class="lab">Buttons row 1: page actions · row 2: triggers (same on every page)</div>${row(p[3],'b')}${row(trig,'b')}`;}
+document.getElementById('tabs').addEventListener('click',e=>{const i=e.target.dataset.i;if(i!=null){cur=+i;draw();}});
+addEventListener('keydown',e=>{if(e.key=='ArrowRight')cur=(cur+1)%names.length;else if(e.key=='ArrowLeft')cur=(cur+names.length-1)%names.length;else return;draw();});
+draw();}</script></body></html>

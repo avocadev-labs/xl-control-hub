@@ -76,6 +76,16 @@ order stay SOUND, MIXER, MOD, SEQ, PERFORM, MASTER FX.
 - [x] H19: DFAM Companion profile
   - [x] H19a (DfamCompanion `h19a-hub-link`): link v1 server, hello `DFAM COMPANION`
   - [x] H19b: DFAM profile, PANEL + STEPS pages (DECISIONS #28)
+- [x] H20: QUASAR-23 profile
+  - [x] H20a. QUASAR-23 profile, design (approved 2026-12-19, `docs/mockups/quasar-profile.html`,
+        https://claude.ai/artifact/TufxeapQg3TqNV8YrDJUPa; menu entry under DFAM COMPANION): a clickable mock-up of the LCXL3 pages (which knobs/faders/buttons
+        drive BD, BASS, SD, HHT, LFO/MOD; OLED and LED colours), approved before any code.
+        Blocked by QUASAR-23 tasks 11, 12 and 12b (engine, standalone app, hub control link).
+  - [x] H20b. QUASAR-23 profile over QUASAR's control link (link v1 + hello `QUASAR-23`, same pattern as H19 DFAM):
+        approved pages, mapping read from QUASAR's `q23-params` table (one source of truth, no copied ranges),
+        buttons trigger voices, diff-only LEDs/OLED; tests with a fake link.
+  - [x] H20c. QUASAR-23 in the picker, menu bar window (status, mapping view) and settings import/export;
+        HARDWARE_CHECK.md steps for LCXL3 + QUASAR standalone.
 
 ## Out of scope for now
 Mapping editor GUI beyond JSON + MIDI Learn; Windows.

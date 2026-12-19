@@ -12,6 +12,7 @@ pub const ECHO: usize = 0;
 pub const PRK4: usize = 1;
 pub const DRUMS: usize = 2;
 pub const DFAM: usize = 3;
+pub const QUASAR: usize = 4;
 
 /// Re-reads `choice.json` when it changed under us (e.g. by `--pick`) and stores a valid new choice
 /// in `choice`. Returns the new choice, `None` when nothing changed.
@@ -30,7 +31,7 @@ pub trait LinkRouting {
     /// Sends what profile `left` queued in `leave()` to the instance that is still picked, or
     /// drops it when that instance is gone (never to the instance picked next).
     fn flush_left(&mut self, left: usize);
-    /// Picks the linked instance `key` (PRK-4 or DFAM).
+    /// Picks the linked instance `key` (PRK-4, DFAM or QUASAR-23).
     fn pick(&mut self, key: &str);
 }
 
@@ -49,6 +50,7 @@ pub fn apply_route<P: PortProvider>(hub: &mut Hub<P>, route: &Route, link: &mut 
         }
         Route::Prk4(key) => (PRK4, Some(Target::Prk4(key.clone())), Some(key)),
         Route::Dfam(key) => (DFAM, Some(Target::Prk4(key.clone())), Some(key)),
+        Route::Quasar(key) => (QUASAR, Some(Target::Prk4(key.clone())), Some(key)),
         Route::Drums => (DRUMS, Some(Target::Drums), None),
         Route::Echo => (ECHO, None, None),
     };

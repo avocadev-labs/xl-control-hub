@@ -26,16 +26,16 @@ const FINE: f64 = 8.0;
 
 /// One DFAM Companion control as the link reports it.
 #[derive(Clone, Debug, Default)]
-struct Param {
-    name: String,
-    value: f64,
-    text: Option<String>,
+pub(crate) struct Param {
+    pub(crate) name: String,
+    pub(crate) value: f64,
+    pub(crate) text: Option<String>,
     /// Switch positions (the Companion sends the choice count), `None` for knobs.
-    positions: Option<usize>,
+    pub(crate) positions: Option<usize>,
 }
 
 impl Param {
-    fn from_list(entry: &Value) -> Option<(String, Self)> {
+    pub(crate) fn from_list(entry: &Value) -> Option<(String, Self)> {
         let id = entry["id"].as_str()?.to_owned();
         let name = entry["name"].as_str().unwrap_or(&id).to_owned();
         let text = entry["text"].as_str().map(str::to_owned);
@@ -43,14 +43,14 @@ impl Param {
         Some((id, Self { name, value: entry["value"].as_f64()?, text, positions }))
     }
 
-    fn shown(&self) -> String {
+    pub(crate) fn shown(&self) -> String {
         #[allow(clippy::cast_possible_truncation)]
         let percent = || format!("{}%", (self.value * 100.0).round() as i32);
         self.text.clone().unwrap_or_else(percent)
     }
 
     /// Switch position (0-based), `None` for knobs.
-    fn position(&self) -> Option<usize> {
+    pub(crate) fn position(&self) -> Option<usize> {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
         self.positions.map(|n| (self.value.clamp(0.0, 1.0) * (n - 1) as f64).round() as usize)
     }

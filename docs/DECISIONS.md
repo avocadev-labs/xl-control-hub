@@ -295,7 +295,20 @@
     `read_dir` walk every 5 s). `InstrumentApp::matches` compares the full bundle path, so same-named
     apps in two places are not mixed up; a renamed copy at another path is no longer taken for the app.
     Marked apps outside these trees are still ignored (documented limit).
-30. **LAUNCHCONTROL DRUMS joins the registry (2026-12-19).** Link type `drums-tcp` maps a marked app to
+30. **QUASAR-23 profile (H20b, 2026-12-19).** QUASAR's link v1 (its D-13, hello `QUASAR-23`) reuses the
+    DFAM pattern: own profile (`crates/hub/src/quasar/`), same `LinkBridge`. The Hub keeps only param ids
+    in `mapping.rs`; names, ranges, display text and switch choice counts come from QUASAR's `list`,
+    which QUASAR builds from its `q23-params` table, so there is no cross-repo crate dependency and no
+    copied range. Switch positions the Hub selects directly (`*.recplay` MUTE=1/PLAY=2, `lfo.range`
+    LOW=0/HI=1/MID=2, `bass.mode` CV=0/MIDI=1/PRC=2) are hard-coded in `mapping.rs`; the tests mirror
+    today's `q23-params` order, so a reorder there must update `mapping.rs`. MIX's Mute buttons
+    toggle a voice's `recplay` between MUTE and PLAY (QUASAR serves no `mute`). Mock-up controls with no
+    QUASAR param stay dark: BD/HHT `k2b ext`/`k3b ext` (jacks), BD Add/Del, LFO wave button (`lfo.wave` is a knob), row 2 Rec/Play, Bank,
+    Clk reset. The OLED writes `>` for the mock-up's `▸` (ASCII font). H20c routes it like DFAM:
+    `Route::Quasar` from the instance's `hello`, its own bridge and profile slot; the choice file keeps
+    the link-key form (`prk4:<key>`, no new keyword) so old settings files load unchanged. The menu puts
+    QUASAR-23 under DFAM COMPANION, greyed "QUASAR-23 not running" while none is linked.
+31. **LAUNCHCONTROL DRUMS joins the registry (2026-12-19).** Link type `drums-tcp` maps a marked app to
     the existing `drums` route (TCP `127.0.0.1:47620`, `drums-device.lock` handover, both unchanged,
     #7). The app has no pids, so its standalone is "the `drums` choice is listed"; the launch worker
     now watches choice ids (`prk4:<key>` or `drums`) and picks the linked one via `choice::parse_pick`.

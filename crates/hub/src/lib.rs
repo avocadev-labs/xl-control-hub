@@ -17,6 +17,7 @@ pub mod oled;
 pub mod picker;
 pub mod prk4;
 pub mod profile;
+pub mod quasar;
 pub mod runner;
 pub mod session;
 pub mod settings;

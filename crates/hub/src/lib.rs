@@ -10,6 +10,7 @@ pub mod echo;
 pub mod hub;
 pub mod leds;
 pub mod link;
+pub mod lira;
 pub mod lock;
 pub mod manager;
 pub mod midi;

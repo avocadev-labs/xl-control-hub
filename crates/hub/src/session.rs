@@ -19,6 +19,7 @@ use crate::dfam::DfamProfile;
 use crate::drums::{DrumsLink, DrumsProfile, SharedDrums};
 use crate::echo::EchoProfile;
 use crate::link::{Instance, LinkService, LinkUpdate, socket_dir};
+use crate::lira::LiraProfile;
 use crate::lock::{drums_holds_device, wait_for_release};
 use crate::midi::MidirProvider;
 use crate::picker;
@@ -102,6 +103,7 @@ struct Session {
     bridge: SharedBridge,
     dfam: SharedBridge,
     quasar: SharedBridge,
+    lira: SharedBridge,
     link: Option<LinkService>,
     choice: Option<Target>,
     watcher: ChoiceWatcher,
@@ -115,12 +117,14 @@ impl Session {
         let bridge: SharedBridge = Rc::new(RefCell::new(LinkBridge::default()));
         let dfam: SharedBridge = Rc::new(RefCell::new(LinkBridge::default()));
         let quasar: SharedBridge = Rc::new(RefCell::new(LinkBridge::default()));
+        let lira: SharedBridge = Rc::new(RefCell::new(LinkBridge::default()));
         let Some(profiles) = ProfileManager::new(vec![
             Box::new(EchoProfile::default()),
             Box::new(Prk4Profile::new(Rc::clone(&bridge)).with_store(dir)),
             Box::new(DrumsProfile::new(Rc::clone(&drums))),
             Box::new(DfamProfile::new(Rc::clone(&dfam))),
             Box::new(QuasarProfile::new(Rc::clone(&quasar))),
+            Box::new(LiraProfile::new(Rc::clone(&lira))),
         ]) else {
             unreachable!("profiles are always given");
         };
@@ -138,7 +142,19 @@ impl Session {
         if let Some(Target::Handback(kind)) = choice {
             hub.hand_back(kind);
         }
-        Self { dir: dir.to_owned(), hub, drums, bridge, dfam, quasar, link, choice, watcher, links: Links::default() }
+        Self {
+            dir: dir.to_owned(),
+            hub,
+            drums,
+            bridge,
+            dfam,
+            quasar,
+            lira,
+            link,
+            choice,
+            watcher,
+            links: Links::default(),
+        }
     }
 
     /// Runs the loop, then hands the device back, also when the loop panicked (the panic is resumed
@@ -148,7 +164,7 @@ impl Session {
         // Leave first and flush its link requests: the link thread drains them before it stops.
         self.hub.leave_profile();
         if let Some(link) = self.link.as_ref() {
-            poll_link(link, [&self.bridge, &self.dfam, &self.quasar], &mut self.links, io);
+            poll_link(link, [&self.bridge, &self.dfam, &self.quasar, &self.lira], &mut self.links, io);
         }
         self.hub.shutdown();
         self.hub.take_status().iter().for_each(|line| io.status(line));
@@ -177,7 +193,7 @@ impl Session {
                 }
             }
             if let Some(link) = self.link.as_ref() {
-                poll_link(link, [&self.bridge, &self.dfam, &self.quasar], &mut self.links, io);
+                poll_link(link, [&self.bridge, &self.dfam, &self.quasar, &self.lira], &mut self.links, io);
             }
             self.drums.borrow_mut().poll(Instant::now());
             self.drums.borrow_mut().take_status().iter().for_each(|line| io.status(line));
@@ -204,7 +220,7 @@ impl Session {
         let mut router = LinkRouter {
             link: self.link.as_ref(),
             links: &mut self.links,
-            bridges: [&self.bridge, &self.dfam, &self.quasar],
+            bridges: [&self.bridge, &self.dfam, &self.quasar, &self.lira],
         };
         runner::apply_route(&mut self.hub, route, &mut router);
     }
@@ -243,8 +259,8 @@ pub struct LinkRouter<'a> {
     pub link: Option<&'a LinkService>,
     /// What the link last reported; `picked` is updated on a pick.
     pub links: &'a mut Links,
-    /// The PRK-4, DFAM and QUASAR-23 profiles' bridges, in that order.
-    pub bridges: [&'a SharedBridge; 3],
+    /// The PRK-4, DFAM, QUASAR-23 and LIRA-8 profiles' bridges, in that order.
+    pub bridges: [&'a SharedBridge; 4],
 }
 
 impl runner::LinkRouting for LinkRouter<'_> {
@@ -253,6 +269,7 @@ impl runner::LinkRouting for LinkRouter<'_> {
             runner::PRK4 => self.bridges[0],
             runner::DFAM => self.bridges[1],
             runner::QUASAR => self.bridges[2],
+            runner::LIRA => self.bridges[3],
             _ => return,
         };
         let alive = self.links.picked.as_ref().is_some_and(|key| self.links.instances.iter().any(|i| &i.key == key));
@@ -273,7 +290,7 @@ impl runner::LinkRouting for LinkRouter<'_> {
 }
 
 /// Logs the link thread's lines, records the instance list, and moves values between the link and
-/// the PRK-4, DFAM or QUASAR-23 profile (`bridges`, by the picked instance's plugin). Never blocks: the link
+/// the PRK-4, DFAM, QUASAR-23 or LIRA-8 profile (`bridges`, by the picked instance's plugin). Never blocks: the link
 /// runs on its own thread.
 ///
 /// Limitation: `LinkUpdate::Reply`/`Event` carry no source instance key, so a frame is routed by
@@ -282,12 +299,13 @@ impl runner::LinkRouting for LinkRouter<'_> {
 /// sets `links.picked` itself when it picks, and the link thread announces `Connected` (which
 /// clears both bridges' incoming frames) before the new instance's first reply, which keeps this
 /// window small; closing it fully needs the link layer to tag frames with their instance key.
-fn poll_link(link: &LinkService, bridges: [&SharedBridge; 3], links: &mut Links, io: &mut dyn SessionIo) {
+fn poll_link(link: &LinkService, bridges: [&SharedBridge; 4], links: &mut Links, io: &mut dyn SessionIo) {
     for update in link.poll() {
         let picked = links.picked.as_ref().and_then(|key| links.instances.iter().find(|i| &i.key == key));
         let bridge = match picked {
             Some(i) if i.is_dfam() => bridges[1],
             Some(i) if i.is_quasar() => bridges[2],
+            Some(i) if i.is_lira() => bridges[3],
             _ => bridges[0],
         };
         match update {

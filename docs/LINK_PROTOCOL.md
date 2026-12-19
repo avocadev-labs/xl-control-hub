@@ -3,6 +3,12 @@
 DFAM Companion (hello `plugin` "DFAM COMPANION") speaks the same v1 with list/get/set/subscribe,
 `changed`, `status` (`bpm` null, plus `mode` and `hand_set`) and its one-step `playhead`.
 
+LIRA-8 (hello `plugin` "LIRA-8", LIRA-8-rs `crates/lira8-app/src/link/`, plan L1) speaks v1 with
+list/get/set/subscribe, `changed` and `preset` (`rev`, `name`: the loaded preset's name; the Hub lists
+again). Ids are LIRA-8's Pd keys (`tune-1`, `hold-1234`...); `steps` is null for sliders, 2 for toggles,
+the choice count for choices; `params` entries also carry `kind`, `min`, `max`, `choices`, `raw`.
+Every `set` is echoed with a `changed`. It has no preset prev/next request yet (DECISIONS #32).
+
 Hub ↔ PRK-4 plugin instance, DECISIONS #3 and #6. Design, limits and security choices: PRK-4
 `docs/DECISIONS.md` §34 (closed-panel sets: §36) (the one decision reference for both sides). Implemented in PRK-4 `crates/prk4-plugin/src/link/`
 (server) and here in `crates/hub/src/link/` (client).
@@ -23,7 +29,7 @@ Hub ↔ PRK-4 plugin instance, DECISIONS #3 and #6. Design, limits and security 
 ## Plugin → Hub
 | type | fields | when |
 |---|---|---|
-| `hello` | `v` (1), `plugin` ("PRK-4" or "DFAM COMPANION"), `version`, `pid`, `instance`, `track` (string or null) | first frame on every connection |
+| `hello` | `v` (1), `plugin` ("PRK-4", "DFAM COMPANION", "QUASAR-23" or "LIRA-8"), `version`, `pid`, `instance`, `track` (string or null) | first frame on every connection |
 | `params` | `params`: [{`id`, `name`, `value`, `text`, `steps`}] | reply to `list` |
 | `value` | `id`, `value`, `text` | reply to `get` |
 | `ok` | | reply to `set`, `subscribe` |

@@ -8,7 +8,8 @@ mod service;
 mod stale;
 
 pub use client::{
-    DFAM_PLUGIN, Instance, LinkClient, PRK4_PLUGIN, PROTOCOL_VERSION, QUASAR_PLUGIN, read_frame, write_frame,
+    DFAM_PLUGIN, Instance, LIRA_PLUGIN, LinkClient, PRK4_PLUGIN, PROTOCOL_VERSION, QUASAR_PLUGIN, read_frame,
+    write_frame,
 };
 pub use manager::LinkManager;
 pub use service::{Command, LinkService, LinkUpdate, coalesce};

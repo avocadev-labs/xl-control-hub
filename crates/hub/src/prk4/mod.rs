@@ -125,6 +125,11 @@ impl LinkBridge {
         self.gets.push(id.to_owned());
     }
 
+    /// Asks the runner to send `list` again (a profile saw a `preset` event).
+    pub fn queue_relist(&mut self) {
+        self.relist = true;
+    }
+
     /// Queues another request (`trig`), sent in order.
     pub fn queue_request(&mut self, request: Value) {
         self.requests.push(request);

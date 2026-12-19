@@ -314,3 +314,14 @@
     now watches choice ids (`prk4:<key>` or `drums`) and picks the linked one via `choice::parse_pick`.
     Link down: a launch entry; link up: the old `pick:drums` entry relabelled with the marker name,
     so the menu id stays and nothing is listed twice. No marked app: the built-in entry as before.
+32. **LIRA-8 profile, VOICES + MOD (2026-12-19, LIRA-8 plan L2).** Approved mock-up
+    `LIRA8_XL3_mockup_v2.html`. Routed like QUASAR-23: hello `LIRA-8`, `Route::Lira`, own bridge, profile
+    index 5 appended last so stored indices (0-4) never shift; the choice file keeps `prk4:<key>`. Encoders
+    and faders are shared by both pages; only the bottom button row changes (VOICES: FAST/TOTAL FB/
+    VIBRATO/SWITCH/LINK, MOD: SOURCE/AND-OR/DELAY MOD/LFO WAVE/QUANTIZE). Fader 7 DRONE sets both HOLDs
+    (takeover follows HOLD 1-4). A `preset` event shows its name and lists again; faders re-arm takeover.
+    LIRA-8's link (e645b59) has no preset prev/next request, so Track ◂ ▸ only show
+    "PRESETS: NEEDS LIRA-8 UPDATE": **LIRA-8 needs a `preset_step` (or similar) request** before the Hub
+    can browse presets. Voice row, SHIFT fine tune, FUNC A/B, RECORD, PLAY (L3-L6) stay dark with a
+    "later" note. The mode label is fixed `ORIG` until L4. LIRA-8's plan is not in this repo: L2 is
+    tracked here and ticked in LIRA-8-rs `docs/PLAN.md` when shipping.

@@ -295,3 +295,16 @@
     `read_dir` walk every 5 s). `InstrumentApp::matches` compares the full bundle path, so same-named
     apps in two places are not mixed up; a renamed copy at another path is no longer taken for the app.
     Marked apps outside these trees are still ignored (documented limit).
+
+30. **QUASAR-23 profile (H20b, 2026-12-19).** QUASAR's link v1 (its D-13, hello `QUASAR-23`) reuses the
+    DFAM pattern: own profile (`crates/hub/src/quasar/`), same `LinkBridge`. The Hub keeps only param ids
+    in `mapping.rs`; names, ranges, display text and switch choice counts come from QUASAR's `list`,
+    which QUASAR builds from its `q23-params` table, so there is no cross-repo crate dependency and no
+    copied range. Switch positions the Hub selects directly (`*.recplay` MUTE=1/PLAY=2, `lfo.range`
+    LOW=0/HI=1/MID=2) follow `q23-params` order and are pinned by `tests/quasar.rs`. MIX's Mute buttons
+    toggle a voice's `recplay` between MUTE and PLAY (QUASAR serves no `mute`). Mock-up controls with no
+    QUASAR param stay dark: BD/HHT `k2b ext`/`k3b ext` (jacks), BD Add/Del, BASS Mode OSC/PRC/3 (labels
+    do not match `bass.mode` CV/MIDI/PRC), LFO wave button (`lfo.wave` is a knob), row 2 Rec/Play, Bank,
+    Clk reset. The OLED writes `>` for the mock-up's `▸` (ASCII font). Until H20c gives it a route,
+    QUASAR instances are dropped from the session's instance list, so neither the picker nor Automatic
+    can send the PRK-4 profile to QUASAR.

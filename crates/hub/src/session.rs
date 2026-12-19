@@ -282,7 +282,8 @@ fn poll_link(link: &LinkService, bridges: [&SharedBridge; 2], links: &mut Links,
         match update {
             LinkUpdate::Status(line) => io.status(&line),
             LinkUpdate::Instances { list, picked } => {
-                links.instances = list;
+                // QUASAR-23 has its profile but no route yet (H20c): keep it out of picker and Automatic.
+                links.instances = list.into_iter().filter(|i| !i.is_quasar()).collect();
                 links.picked = picked;
             }
             // Both: the picked instance (and so its profile) may have changed with this connection.

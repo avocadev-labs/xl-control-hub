@@ -126,6 +126,11 @@ impl LinkBridge {
     }
 
     /// Queues a `set` (latest value per id wins).
+    /// Queues another request (`trig`), sent in order.
+    pub fn queue_request(&mut self, request: Value) {
+        self.requests.push(request);
+    }
+
     pub fn queue_set(&mut self, id: &str, value: f64) {
         match self.sets.iter_mut().find(|(other, _)| other == id) {
             Some(entry) => entry.1 = value,

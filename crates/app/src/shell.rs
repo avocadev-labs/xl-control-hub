@@ -171,6 +171,12 @@ impl Shell {
                     {
                         apps.activate(pid);
                     }
+                    if let Some(Target::Drums) = &pick {
+                        let drums = menu::drums_app(&self.instrument_apps()).map(|a| a.bundle.display().to_string());
+                        if let (Some(apps), Some(bundle)) = (self.apps.as_ref(), drums) {
+                            apps.activate_bundle(bundle);
+                        }
+                    }
                     self.user_pick(pick);
                 }
                 Some(Err(e)) => self.error(&format!("menu: {e}")),
@@ -238,7 +244,7 @@ impl Shell {
     fn launch_app(&mut self, app: InstrumentApp) {
         let Some(hub) = self.hub.as_ref() else { return };
         let shared = Arc::clone(&hub.shared);
-        let linked = move || menu::prk4_keys(hub_thread::lock(&shared).snapshot());
+        let linked = move || menu::choice_id_list(hub_thread::lock(&shared).snapshot());
         let proxy = self.proxy.clone();
         let clicked = self.user_picks;
         let started = self.apps.as_ref().is_some_and(|a| {
@@ -264,8 +270,10 @@ impl Shell {
     fn launch_done(&mut self, outcome: LaunchOutcome) {
         match outcome {
             LaunchOutcome::Linked(_) => {
-                if let Some(key) = instrument_app::linked_pick(&outcome, self.launch_clicked, self.user_picks) {
-                    self.send(Command::Pick(Some(Target::Prk4(key.to_owned()))));
+                if let Some(Ok(pick)) =
+                    instrument_app::linked_pick(&outcome, self.launch_clicked, self.user_picks).map(choice::parse_pick)
+                {
+                    self.send(Command::Pick(pick));
                 }
             }
             LaunchOutcome::Failed(why) => self.status(&why),

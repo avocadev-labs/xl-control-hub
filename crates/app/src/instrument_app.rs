@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::registry::InstrumentApp;
+use crate::registry::{InstrumentApp, Link};
 
 /// How long a launched app gets to link before the menu gives up.
 pub const LINK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -73,13 +73,13 @@ pub fn key_pid(key: &str) -> Option<u32> {
 /// How a launch-entry click ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LaunchOutcome {
-    /// The standalone linked as this key; pick it.
+    /// The standalone linked as this choice id (`prk4:<key>` or `drums`); pick it.
     Linked(String),
     /// Launch failed or it never linked; the previous choice stays.
     Failed(String),
 }
 
-/// The key to pick when a launch finished, or `None` when the user picked something themselves
+/// The choice id to pick when a launch finished, or `None` when the user picked something themselves
 /// since the click (`clicked` and `now` are user-pick generations): their choice wins.
 pub fn linked_pick(outcome: &LaunchOutcome, clicked: u64, now: u64) -> Option<&str> {
     match outcome {
@@ -89,7 +89,7 @@ pub fn linked_pick(outcome: &LaunchOutcome, clicked: u64, now: u64) -> Option<&s
 }
 
 /// Picks `app`'s running standalone, or launches it and waits up to `timeout` for it to link.
-/// `linked` lists the current link keys. The app is activated once it is known.
+/// `linked` lists the snapshot's current choice ids. The app is activated once it is known.
 pub fn launch_then_link(
     system: &dyn System,
     app: &InstrumentApp,
@@ -97,7 +97,7 @@ pub fn launch_then_link(
     timeout: Duration,
     poll: Duration,
 ) -> LaunchOutcome {
-    let standalone = || linked().into_iter().find_map(|key| standalone_bundle(system, app, &key).map(|b| (key, b)));
+    let standalone = || linked().into_iter().find_map(|id| standalone_bundle(system, app, &id).map(|b| (id, b)));
     if standalone().is_none()
         && let Err(e) = system.launch(&app.bundle_id)
     {
@@ -118,8 +118,17 @@ pub fn launch_then_link(
     }
 }
 
-fn standalone_bundle(system: &dyn System, app: &InstrumentApp, key: &str) -> Option<String> {
-    key_pid(key).and_then(|pid| system.app_bundle(pid).ok().flatten()).filter(|b| app.matches(b))
+/// The bundle to activate when choice `id` is `app`'s standalone. A drums link has no pid: its one
+/// `drums` choice is the app, activated at its discovered bundle path.
+fn standalone_bundle(system: &dyn System, app: &InstrumentApp, id: &str) -> Option<String> {
+    match app.link {
+        Link::DrumsTcp => (id == "drums").then(|| app.bundle.display().to_string()),
+        Link::Prk4Socket => id
+            .strip_prefix("prk4:")
+            .and_then(key_pid)
+            .and_then(|pid| system.app_bundle(pid).ok().flatten())
+            .filter(|b| app.matches(b)),
+    }
 }
 
 /// How long a pid's first lookup may hold it out of the menu (a hung or dead lookup thread).
@@ -222,6 +231,16 @@ impl AppWorker {
         self.spawn("hub-app-activate", move || {
             let result = system.app_bundle(pid).and_then(|b| b.ok_or_else(|| format!("no app for pid {pid}")));
             if let Err(e) = result.and_then(|bundle| system.activate(&bundle)) {
+                eprintln!("xl-control-hub-app: not brought to front: {e}");
+            }
+        });
+    }
+
+    /// Brings the app at `bundle` to the front (a picked app with no pid, such as LAUNCHCONTROL DRUMS).
+    pub fn activate_bundle(&self, bundle: String) {
+        let system = Arc::clone(&self.system);
+        self.spawn("hub-app-activate", move || {
+            if let Err(e) = system.activate(&bundle) {
                 eprintln!("xl-control-hub-app: not brought to front: {e}");
             }
         });

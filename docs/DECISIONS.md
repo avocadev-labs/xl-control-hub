@@ -295,3 +295,9 @@
     `read_dir` walk every 5 s). `InstrumentApp::matches` compares the full bundle path, so same-named
     apps in two places are not mixed up; a renamed copy at another path is no longer taken for the app.
     Marked apps outside these trees are still ignored (documented limit).
+30. **LAUNCHCONTROL DRUMS joins the registry (2026-12-19).** Link type `drums-tcp` maps a marked app to
+    the existing `drums` route (TCP `127.0.0.1:47620`, `drums-device.lock` handover, both unchanged,
+    #7). The app has no pids, so its standalone is "the `drums` choice is listed"; the launch worker
+    now watches choice ids (`prk4:<key>` or `drums`) and picks the linked one via `choice::parse_pick`.
+    Link down: a launch entry; link up: the old `pick:drums` entry relabelled with the marker name,
+    so the menu id stays and nothing is listed twice. No marked app: the built-in entry as before.

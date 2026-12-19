@@ -20,7 +20,7 @@ Add one dictionary to the app bundle's `Contents/Info.plist`:
 | key | value |
 |---|---|
 | `name` | menu label, 1..40 characters (leading/trailing spaces trimmed) |
-| `link` | how the Hub talks to the app; only `prk4-socket` is understood: the PRK-4 Unix-socket link protocol v1 (`LINK_PROTOCOL.md`), the app's instances appear as `prk4:<pid>-<instance>` |
+| `link` | how the Hub talks to the app: `prk4-socket` = the PRK-4 Unix-socket link protocol v1 (`LINK_PROTOCOL.md`), the app's instances appear as `prk4:<pid>-<instance>`; `drums-tcp` = LAUNCHCONTROL DRUMS' TCP editor link (DECISIONS #7, unchanged), the app is the one `drums` choice while that link is up |
 
 `CFBundleIdentifier` is required (it is the launch target and the menu id). A bundle with an
 unknown `link`, an empty or too long `name`, or no bundle id is skipped and logged.
@@ -47,5 +47,5 @@ unknown `link`, an empty or too long `name`, or no bundle id is skipped and logg
 | app | link | status |
 |---|---|---|
 | PRK-4 | `prk4-socket` | marker in PRK-4 `packaging/Info.plist`. Until that build is installed, the Hub's built-in PRK-4 entry (`/Applications/PRK-4.app`, `com.avocado.prk4`) stands in, so nothing disappears. The fallback matches only `/Applications/PRK-4.app`; a `~/Applications` copy needs the marker |
-| LAUNCHCONTROL DRUMS | TCP (DECISIONS #7) | not listed this way; it keeps its own `drums` entry |
+| LAUNCHCONTROL DRUMS | `drums-tcp` | marker in AvocadoDrums `packaging/Info.plist` (bundle id `com.avocadev.avocado-drums`, file still `AVOCADO DRUMS.app`). Link down: a launch entry (`launch:<bundle id>`) starts it, brings it to the front and picks `drums` once the link is up. Link up: the existing `pick:drums` entry (same menu id), clicking it picks and brings the app to the front. Until a marked build is installed, the built-in `drums` entry (listed only while the link is up) stays. Handover unchanged: the Hub never opens the XL 3 while `drums-device.lock` is held |
 | DFAM Companion | none yet | will opt in once it speaks a Hub link |

@@ -7,7 +7,9 @@ mod manager;
 mod service;
 mod stale;
 
-pub use client::{DFAM_PLUGIN, Instance, LinkClient, PRK4_PLUGIN, PROTOCOL_VERSION, read_frame, write_frame};
+pub use client::{
+    DFAM_PLUGIN, Instance, LinkClient, PRK4_PLUGIN, PROTOCOL_VERSION, QUASAR_PLUGIN, read_frame, write_frame,
+};
 pub use manager::LinkManager;
 pub use service::{Command, LinkService, LinkUpdate, coalesce};
 pub use stale::{is_stale, pid_alive, socket_pid};

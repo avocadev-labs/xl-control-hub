@@ -81,7 +81,7 @@ order stay SOUND, MIXER, MOD, SEQ, PERFORM, MASTER FX.
         https://claude.ai/artifact/TufxeapQg3TqNV8YrDJUPa; menu entry under DFAM COMPANION): a clickable mock-up of the LCXL3 pages (which knobs/faders/buttons
         drive BD, BASS, SD, HHT, LFO/MOD; OLED and LED colours), approved before any code.
         Blocked by QUASAR-23 tasks 11, 12 and 12b (engine, standalone app, hub control link).
-  - [ ] H20b. QUASAR-23 profile over QUASAR's control link (link v1 + hello `QUASAR-23`, same pattern as H19 DFAM):
+  - [x] H20b. QUASAR-23 profile over QUASAR's control link (link v1 + hello `QUASAR-23`, same pattern as H19 DFAM):
         approved pages, mapping read from QUASAR's `q23-params` table (one source of truth, no copied ranges),
         buttons trigger voices, diff-only LEDs/OLED; tests with a fake link.
   - [ ] H20c. QUASAR-23 in the picker, menu bar window (status, mapping view) and settings import/export;

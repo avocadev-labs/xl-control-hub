@@ -1,10 +1,12 @@
 //! `LiraProfile`: LIRA-8's VOICES and MOD pages (approved mock-up v2, DECISIONS #32). Same v1 link
 //! and [`crate::prk4::LinkBridge`] as DFAM and QUASAR-23; values live in LIRA-8 and come back as
 //! `changed`, a preset load as `preset` (the Hub lists again). Layout in [`mapping`]. LIRA-8's link has
-//! no preset prev/next request yet, so Track ◂ ▸ only say so; voice triggers, FUNC A/B, RECORD and
-//! PLAY are later plan steps (L3-L6) and stay dark with an OLED note.
+//! no preset prev/next request yet, so Track ◂ ▸ only say so. The top row plays the voices and FUNC B
+//! holds them all ([`voices`], plan L3); FUNC A, RECORD and PLAY are later plan steps (L4-L6) and
+//! only show an OLED note.
 
 pub mod mapping;
+pub mod voices;
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -22,6 +24,7 @@ use crate::prk4::mapping::{ENCODER_STEP, Takeover, step};
 use crate::prk4::screen::{Gauge, Screen};
 use crate::profile::{Action, Profile};
 use mapping::{Control, PAGES};
+use voices::Voices;
 
 /// Faders.
 const FADERS: usize = 8;
@@ -29,6 +32,10 @@ const FADERS: usize = 8;
 pub const PRESET_NOTE: &str = "PRESETS: NEEDS LIRA-8 UPDATE";
 /// OLED note for controls of later plan steps.
 pub const LATER_NOTE: &str = "COMING IN A LATER UPDATE";
+/// OLED note, shown once, when LIRA-8 answers `error` to `touch` (a version without L3a).
+pub const VOICES_NOTE: &str = "VOICES: NEEDS LIRA-8 UPDATE";
+/// SHIFT turns a TUNE encoder this many times finer (mock-up: 1/10 step).
+const FINE: f64 = 10.0;
 /// Off-position brightness of a switch LED (mock-up: dim pink).
 const SWITCH_DIM: f32 = 0.25;
 
@@ -39,6 +46,8 @@ pub struct LiraProfile {
     preset: String,
     page: usize,
     faders: [Takeover; FADERS],
+    voices: Voices,
+    shift: bool,
     overlay: Option<(Screen, Instant)>,
     banner_until: Option<Instant>,
     now: Option<Instant>,
@@ -53,6 +62,8 @@ impl LiraProfile {
             preset: String::new(),
             page: 0,
             faders: [Takeover::default(); FADERS],
+            voices: Voices::default(),
+            shift: false,
             overlay: None,
             banner_until: None,
             now: None,
@@ -76,6 +87,8 @@ impl LiraProfile {
                 self.bridge.borrow_mut().queue_relist();
                 self.faders.iter_mut().for_each(Takeover::reset);
             }
+            Some("voices") => self.voices.apply_event(frame),
+            Some("error") if self.voices.apply_error(frame) => self.say(Screen::Message(VOICES_NOTE.into())),
             _ => {}
         }
     }
@@ -125,13 +138,31 @@ impl LiraProfile {
         self.overlay = self.now.map(|now| (screen, now + OLED_OVERLAY_HOLD));
     }
 
+    /// Queues voice requests (`touch`, `hold_all`) in order.
+    fn send(&self, requests: impl IntoIterator<Item = Value>) {
+        let mut bridge = self.bridge.borrow_mut();
+        requests.into_iter().for_each(|r| bridge.queue_request(r));
+    }
+
     fn on_press(&mut self, control: ControlId) {
         match control {
+            ControlId::Nav(Nav::Shift) => self.shift = true,
+            ControlId::Nav(Nav::FunctionB) if self.shift => {
+                let releases = self.voices.release_latches();
+                self.send(releases);
+            }
+            ControlId::Nav(Nav::FunctionB) => {
+                let request = self.voices.hold_all(true);
+                self.send(request);
+            }
             ControlId::Nav(Nav::TrackPrev | Nav::TrackNext) => self.say(Screen::Message(PRESET_NOTE.into())),
-            ControlId::Nav(Nav::FunctionA | Nav::FunctionB | Nav::Record | Nav::Play) => {
+            ControlId::Nav(Nav::FunctionA | Nav::Record | Nav::Play) => {
                 self.say(Screen::Message(LATER_NOTE.into()));
             }
-            id if mapping::is_voice_button(id) => self.say(Screen::Message(LATER_NOTE.into())),
+            ControlId::Button { row: 0, col } => {
+                let request = self.voices.press(usize::from(col), self.shift);
+                self.send(request);
+            }
             id => {
                 let Some(switch) = mapping::control(self.page, id) else { return };
                 let Some(positions) = self.params.get(switch.ids[0]).and_then(|p| p.positions) else { return };
@@ -141,6 +172,29 @@ impl LiraProfile {
                 self.show(&switch);
             }
         }
+    }
+
+    fn on_release(&mut self, control: ControlId) {
+        let request = match control {
+            ControlId::Nav(Nav::Shift) => {
+                self.shift = false;
+                None
+            }
+            ControlId::Nav(Nav::FunctionB) => self.voices.hold_all(false),
+            ControlId::Button { row: 0, col } => self.voices.release(usize::from(col)),
+            _ => None,
+        };
+        self.send(request);
+    }
+
+    fn on_encoder(&mut self, id: ControlId, delta: i16) {
+        let Some(control) = mapping::control(self.page, id).filter(|_| matches!(id, ControlId::Encoder { .. })) else {
+            return;
+        };
+        let fine = self.shift && control.group == mapping::Group::Voice;
+        let value = self.value(&control).unwrap_or_default();
+        self.set(&control, value + f64::from(delta) * ENCODER_STEP / if fine { FINE } else { 1.0 });
+        self.show(&control);
     }
 
     fn on_fader(&mut self, col: u8, pos: f64) {
@@ -203,7 +257,13 @@ impl Profile for LiraProfile {
         self.banner_until = self.now.map(|now| now + PAGE_BANNER_HOLD);
     }
 
-    fn leave(&mut self) {}
+    /// Releases the momentary touches and hold-all this Hub sent (latches stay, as LIRA-8 keeps
+    /// them when the link closes); the route switch flushes them to the instance being left.
+    fn leave(&mut self) {
+        let releases = self.voices.release_momentary();
+        self.send(releases);
+        self.shift = false;
+    }
 
     fn tick(&mut self, now: Instant) {
         self.now = Some(now);
@@ -226,13 +286,8 @@ impl Profile for LiraProfile {
         }
         match *event {
             InputEvent::Pressed(control) => self.on_press(control),
-            InputEvent::Relative { id, delta } => {
-                if let Some(control) = mapping::control(page, id).filter(|_| matches!(id, ControlId::Encoder { .. })) {
-                    let value = self.value(&control).unwrap_or_default();
-                    self.set(&control, value + f64::from(delta) * ENCODER_STEP);
-                    self.show(&control);
-                }
-            }
+            InputEvent::Released(control) => self.on_release(control),
+            InputEvent::Relative { id, delta } => self.on_encoder(id, delta),
             InputEvent::Absolute { id: ControlId::Fader(col), value, .. } => self.on_fader(col, f64::from(value)),
             InputEvent::Touched { id, on: true } => {
                 if let Some(control) = mapping::control(page, id) {
@@ -247,7 +302,11 @@ impl Profile for LiraProfile {
     fn leds(&self, page: usize) -> Vec<(ControlId, Rgb)> {
         let encoders = (0..3).flat_map(|row| (0..8).map(move |col| ControlId::Encoder { row, col }));
         let buttons = (0..8).map(|col| ControlId::Button { row: 1, col });
-        encoders.chain(buttons).filter_map(|c| self.led(page, c).map(|rgb| (c, rgb))).collect()
+        let mut leds: Vec<_> = encoders.chain(buttons).filter_map(|c| self.led(page, c).map(|rgb| (c, rgb))).collect();
+        if !self.params.is_empty() {
+            leds.extend((0..8u8).map(|col| (ControlId::Button { row: 0, col }, self.voices.colour(usize::from(col)))));
+        }
+        leds
     }
 
     fn draw(&self, page: usize, bitmap: &mut Bitmap, graphics: bool) {

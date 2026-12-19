@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use crate::instrument_app;
-use crate::registry::InstrumentApp;
+use crate::registry::{InstrumentApp, Link};
 
 /// Menu id of "Open Hub window…".
 pub const OPEN: &str = "open";
@@ -56,9 +56,14 @@ pub fn entries(
     entries
 }
 
-/// The link keys of the PRK-4 instances `snapshot` lists.
-pub fn prk4_keys(snapshot: Option<&Value>) -> Vec<String> {
-    choice_ids(snapshot).filter_map(prk4_key).map(str::to_owned).collect()
+/// The choice ids `snapshot` lists (`auto`, `drums`, `prk4:<key>`…).
+pub fn choice_id_list(snapshot: Option<&Value>) -> Vec<String> {
+    choice_ids(snapshot).map(str::to_owned).collect()
+}
+
+/// The marked app that is the `drums` choice, if one was discovered (else the built-in entry stays).
+pub fn drums_app(apps: &[InstrumentApp]) -> Option<&InstrumentApp> {
+    apps.iter().find(|a| a.link == Link::DrumsTcp)
 }
 
 /// `snapshot` without the PRK-4 instances of `pids` (held back while their process lookup runs).
@@ -92,11 +97,15 @@ fn instrument_entries(
         else {
             continue;
         };
-        let app = prk4_key(id)
-            .and_then(instrument_app::key_pid)
-            .and_then(standalone)
-            .and_then(|bundle_id| apps.iter().find(|a| a.bundle_id == bundle_id))
-            .filter(|a| !listed.contains(&a.bundle_id.as_str()));
+        let app = if id == "drums" {
+            drums_app(apps)
+        } else {
+            prk4_key(id)
+                .and_then(instrument_app::key_pid)
+                .and_then(standalone)
+                .and_then(|bundle_id| apps.iter().find(|a| a.bundle_id == bundle_id))
+        }
+        .filter(|a| !listed.contains(&a.bundle_id.as_str()));
         let label = match app {
             Some(app) => {
                 listed.push(&app.bundle_id);

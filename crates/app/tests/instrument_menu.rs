@@ -124,11 +124,11 @@ fn launches_then_picks_once_the_standalone_links() {
     let linked = || {
         let mut n = polls.lock().unwrap();
         *n += 1;
-        if *n > 3 { vec!["7-1".to_string(), "9-1".to_string()] } else { vec!["7-1".to_string()] }
+        if *n > 3 { vec!["prk4:7-1".to_string(), "prk4:9-1".to_string()] } else { vec!["prk4:7-1".to_string()] }
     };
     assert_eq!(
         launch_then_link(&fake, &registry::prk4_fallback(), &linked, Duration::from_secs(5), FAST),
-        LaunchOutcome::Linked("9-1".into())
+        LaunchOutcome::Linked("prk4:9-1".into())
     );
     assert_eq!(
         *fake.calls.lock().unwrap(),
@@ -139,10 +139,10 @@ fn launches_then_picks_once_the_standalone_links() {
 #[test]
 fn a_running_standalone_is_not_launched_again() {
     let fake = Fake::default();
-    let linked = || vec!["9-1".to_string()];
+    let linked = || vec!["prk4:9-1".to_string()];
     assert_eq!(
         launch_then_link(&fake, &registry::prk4_fallback(), &linked, Duration::from_secs(5), FAST),
-        LaunchOutcome::Linked("9-1".into())
+        LaunchOutcome::Linked("prk4:9-1".into())
     );
     assert_eq!(*fake.calls.lock().unwrap(), [format!("activate {STANDALONE}")]);
 }
@@ -150,7 +150,7 @@ fn a_running_standalone_is_not_launched_again() {
 #[test]
 fn never_linking_or_failing_to_launch_reports_and_picks_nothing() {
     let fake = Fake::default();
-    let linked = || vec!["7-1".to_string()];
+    let linked = || vec!["prk4:7-1".to_string()];
     let outcome = launch_then_link(&fake, &registry::prk4_fallback(), &linked, Duration::from_millis(20), FAST);
     assert!(matches!(outcome, LaunchOutcome::Failed(ref why) if why.contains("did not link")), "{outcome:?}");
     let failing = Fake { launch_fails: true, ..Fake::default() };
@@ -160,8 +160,8 @@ fn never_linking_or_failing_to_launch_reports_and_picks_nothing() {
 
 #[test]
 fn a_pick_made_during_the_launch_wait_is_not_overwritten() {
-    let linked = LaunchOutcome::Linked("9-1".into());
-    assert_eq!(linked_pick(&linked, 3, 3), Some("9-1"));
+    let linked = LaunchOutcome::Linked("prk4:9-1".into());
+    assert_eq!(linked_pick(&linked, 3, 3), Some("prk4:9-1"));
     // click at generation 3, the user then picks another instrument (generation 4), then the link arrives
     assert_eq!(linked_pick(&linked, 3, 4), None);
     assert_eq!(linked_pick(&LaunchOutcome::Failed("x".into()), 3, 3), None);
@@ -322,6 +322,70 @@ fn the_worker_maps_each_pid_to_its_app() {
         assert!(std::time::Instant::now() < deadline, "lookups never answered");
         std::thread::sleep(FAST);
     }
+}
+
+const DRUMS_BUNDLE: &str = "/Applications/AVOCADO DRUMS.app";
+const DRUMS_ID: &str = "com.avocadev.avocado-drums";
+
+fn drums_app() -> InstrumentApp {
+    InstrumentApp {
+        name: "LAUNCHCONTROL DRUMS".into(),
+        bundle_id: DRUMS_ID.into(),
+        bundle: DRUMS_BUNDLE.into(),
+        link: Link::DrumsTcp,
+    }
+}
+
+fn drums_snapshot(up: bool) -> serde_json::Value {
+    let mut choices = vec![json!({"id": "auto", "label": "Automatic"})];
+    if up {
+        choices.push(json!({"id": "drums", "label": "LAUNCHCONTROL DRUMS"}));
+    }
+    choices.push(json!({"id": "ableton", "label": "ABLETON LIVE"}));
+    json!({"connected": true, "profile": "Echo", "choice": "auto", "choices": choices})
+}
+
+#[test]
+fn drums_builtin_entry_stays_until_a_marked_app_is_found() {
+    let entries = menu::entries(Some(&drums_snapshot(true)), None, &prk4_only(), &|_| None);
+    assert!(picks(&entries).contains(&pick("pick:drums", "LAUNCHCONTROL DRUMS", false)));
+    let entries = menu::entries(Some(&drums_snapshot(false)), None, &prk4_only(), &|_| None);
+    assert!(!picks(&entries).iter().any(|(_, label, _)| label.contains("DRUMS")));
+}
+
+#[test]
+fn a_marked_drums_app_swaps_launch_and_pick_without_duplicates() {
+    let apps = registry::with_fallback(vec![drums_app()]);
+    let down = picks(&menu::entries(Some(&drums_snapshot(false)), None, &apps, &|_| None));
+    let launch = format!("launch:{DRUMS_ID}");
+    assert!(down.contains(&pick(&launch, "LAUNCHCONTROL DRUMS", false)), "{down:?}");
+    let up = picks(&menu::entries(Some(&drums_snapshot(true)), None, &apps, &|_| None));
+    let drums: Vec<_> = up.iter().filter(|(_, label, _)| label == "LAUNCHCONTROL DRUMS").collect();
+    assert_eq!(drums, [&pick("pick:drums", "LAUNCHCONTROL DRUMS", false)], "one entry, same menu id as built-in");
+    assert_eq!(menu::launch_target(&launch, &apps), Some(&drums_app()));
+}
+
+#[test]
+fn drums_launches_then_picks_once_its_link_is_up() {
+    let fake = Fake::default();
+    let polls = Mutex::new(0);
+    let linked = || {
+        let mut n = polls.lock().unwrap();
+        *n += 1;
+        if *n > 2 { vec!["auto".to_string(), "drums".to_string()] } else { vec!["auto".to_string()] }
+    };
+    let outcome = launch_then_link(&fake, &drums_app(), &linked, Duration::from_secs(5), FAST);
+    assert_eq!(outcome, LaunchOutcome::Linked("drums".into()));
+    assert_eq!(*fake.calls.lock().unwrap(), [format!("launch {DRUMS_ID}"), format!("activate {DRUMS_BUNDLE}")]);
+}
+
+#[test]
+fn running_drums_is_picked_and_activated_not_launched() {
+    let fake = Fake::default();
+    let linked = || vec!["prk4:9-1".to_string(), "drums".to_string()];
+    let outcome = launch_then_link(&fake, &drums_app(), &linked, Duration::from_secs(5), FAST);
+    assert_eq!(outcome, LaunchOutcome::Linked("drums".into()));
+    assert_eq!(*fake.calls.lock().unwrap(), [format!("activate {DRUMS_BUNDLE}")]);
 }
 
 fn infos(entries: &[Entry]) -> Vec<String> {

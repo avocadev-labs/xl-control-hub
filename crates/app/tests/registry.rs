@@ -48,6 +48,7 @@ fn finds_marked_apps_and_skips_the_rest() {
     assert_eq!(apps[1].bundle_id, "com.avocado.tribass");
     assert_eq!(apps[1].bundle, root.join("TRI BASS.app"));
     assert_eq!(apps[1].link, Link::Prk4Socket);
+    assert!(apps.iter().all(|a| a.name != "DRUMS"), "an unknown link (tcp) is skipped");
     assert!(apps[1].matches(root.join("TRI BASS.app").to_str().unwrap()));
     assert!(!apps[1].matches("/elsewhere/TRI BASS.app"));
     let _ = fs::remove_dir_all(root);
@@ -252,4 +253,16 @@ fn symlinked_folders_and_loops_are_not_walked() {
     assert_eq!(folders.len(), 2, "root and loop only: {folders:?}");
     let _ = fs::remove_dir_all(root);
     let _ = fs::remove_dir_all(elsewhere);
+}
+
+#[test]
+fn drums_tcp_marker_is_discovered() {
+    let root = temp_root("drums-tcp");
+    fake_app(&root, "AVOCADO DRUMS.app", "com.avocadev.avocado-drums", Some(("LAUNCHCONTROL DRUMS", "drums-tcp")));
+    let apps = registry::scan(std::slice::from_ref(&root));
+    assert_eq!(apps.len(), 1);
+    assert_eq!(apps[0].name, "LAUNCHCONTROL DRUMS");
+    assert_eq!(apps[0].link, Link::DrumsTcp);
+    assert_eq!(apps[0].bundle, root.join("AVOCADO DRUMS.app"));
+    assert_eq!(Link::parse("drums-tcp"), Some(Link::DrumsTcp));
 }

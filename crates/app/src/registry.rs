@@ -33,12 +33,19 @@ pub const PRK4_BUNDLE_ID: &str = "com.avocado.prk4";
 pub enum Link {
     /// PRK-4 Unix-socket link protocol v1 (`docs/LINK_PROTOCOL.md`); instances show up as `prk4:<key>`.
     Prk4Socket,
+    /// LAUNCHCONTROL DRUMS' TCP editor link (`127.0.0.1:47620`, DECISIONS #7); while it is up the
+    /// snapshot lists the one `drums` choice, so this app has a single instance and no pids.
+    DrumsTcp,
 }
 
 impl Link {
     /// The `link` value of the marker, or `None` for a link this Hub does not speak.
     pub fn parse(value: &str) -> Option<Self> {
-        (value == "prk4-socket").then_some(Self::Prk4Socket)
+        match value {
+            "prk4-socket" => Some(Self::Prk4Socket),
+            "drums-tcp" => Some(Self::DrumsTcp),
+            _ => None,
+        }
     }
 }
 

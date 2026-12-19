@@ -7,12 +7,13 @@
 use avocado_hal::{ControlId, InputEvent, Nav, Rgb};
 use serde_json::{Value, json};
 
-use super::mapping::{VOICE_COLOURS, VOICES, param_id};
+use super::mapping::{ENGINE, SEQ, SOUND, VOICE_COLOURS, VOICES, param_id};
 use super::pending::Reported;
 use super::routes::DESTS;
+use super::screen::Grid;
 use super::seq::{self, Row, SETTINGS, STEP_OPTIONS};
 use super::{MUTED_DIM, Prk4Profile};
-use crate::config::TRIG_FLASH;
+use crate::config::{KNOB_LED_FLOOR, TRIG_FLASH};
 
 /// SEQ menu colour (approved mock-up): row-2 track settings.
 pub const SEQ_COLOUR: Rgb = Rgb(0x5f, 0xd3, 0x8a);
@@ -35,15 +36,19 @@ pub struct SeqPage {
     /// Playhead step per voice, `None` stopped.
     playhead: [Option<usize>; VOICES],
     /// Selected voice (Track ◂ ▸).
-    voice: usize,
+    pub(super) voice: usize,
     /// Held step buttons, in press order.
-    held: Vec<usize>,
-    /// An encoder was turned while steps were held: their release does not toggle.
-    used: bool,
+    pub(super) held: Vec<usize>,
+    /// Held steps that saw a gesture (turn, copy, page change...) during their hold: their
+    /// release does not toggle. Tracked per hold, so a step pressed after the gesture still
+    /// toggles (#5, DECISIONS).
+    used: Vec<usize>,
     /// RECORD armed: the buttons are pads (off on leaving the page and on reconnect).
     rec: bool,
     /// Until when each pad flashes white after a hit.
     pad_until: [Option<std::time::Instant>; seq::STEPS],
+    /// Step and track clipboards, and the one-level undo snapshot (H16, `seq_clip`).
+    pub(super) clip: super::seq_clip::Clipboard,
 }
 
 impl SeqPage {
@@ -80,7 +85,7 @@ impl SeqPage {
         self.rows.expire(now);
     }
 
-    fn row(&self) -> Row {
+    pub(super) fn row(&self) -> Row {
         self.rows.shown()[self.voice]
     }
 
@@ -88,6 +93,50 @@ impl SeqPage {
     pub fn disarm(&mut self) {
         self.rec = false;
         self.pad_until = [None; seq::STEPS];
+    }
+
+    /// The page changed to `page`: held steps stay on SEQ, SOUND and ENGINE (their controls then
+    /// write locks), and are dropped elsewhere. Their later release never toggles the trig.
+    pub fn page_changed(&mut self, page: usize) {
+        self.mark_used();
+        if !matches!(page, SEQ | SOUND | ENGINE) {
+            self.held.clear();
+        }
+    }
+
+    /// A held step button released on another page: the hold ends without a toggle.
+    pub fn release_elsewhere(&mut self, control: ControlId) {
+        if let Some(step) = step_of(control) {
+            self.held.retain(|s| *s != step);
+            self.used.retain(|s| *s != step);
+        }
+    }
+
+    /// A gesture happened: every step held now ends its hold without a toggle.
+    pub(super) fn mark_used(&mut self) {
+        for &step in &self.held {
+            if !self.used.contains(&step) {
+                self.used.push(step);
+            }
+        }
+    }
+
+    /// Voice and held steps (press order) whose locks SOUND/ENGINE controls write.
+    pub fn held(&self) -> Option<(usize, &[usize])> {
+        (self.known() && !self.held.is_empty()).then_some((self.voice, self.held.as_slice()))
+    }
+
+    /// Lock `index` ([`seq::LOCK_PARAMS`]) of voice `voice`'s first held step.
+    pub fn held_lock(&self, voice: usize, index: usize) -> Option<f64> {
+        let (v, held) = self.held().filter(|(v, _)| *v == voice)?;
+        self.rows.shown()[v].steps[held[0]].locks.get(index).copied().flatten()
+    }
+
+    /// Whether any of voice `voice`'s held steps has lock `index` (E3, issue #9).
+    pub fn held_has_lock(&self, voice: usize, index: usize) -> bool {
+        self.held().filter(|(v, _)| *v == voice).is_some_and(|(v, held)| {
+            held.iter().any(|&s| self.rows.shown()[v].steps[s].locks.get(index).copied().flatten().is_some())
+        })
     }
 
     /// Whether RECORD is armed.
@@ -99,6 +148,11 @@ impl SeqPage {
     fn playing_step(&self, v: usize) -> Option<usize> {
         self.playhead[v].filter(|p| *p < seq::STEPS)
     }
+}
+
+/// The link `step` requests turning `old`'s steps into `want`'s on `voice` (0-based).
+pub(super) fn step_requests(old: &Row, want: &Row, voice: usize) -> Vec<Value> {
+    (0..seq::STEPS).flat_map(|s| want.steps[s].requests(old.steps[s], voice, s)).collect()
 }
 
 /// Step index of a step button.
@@ -121,18 +175,22 @@ impl Prk4Profile {
     /// Handles a SEQ page event; `false` when it is not the SEQ page's (faders, SHIFT).
     pub(super) fn seq_handle(&mut self, event: &InputEvent) -> bool {
         match *event {
+            InputEvent::Pressed(ControlId::Nav(Nav::Record)) if self.shift => self.undo_steps(),
             InputEvent::Pressed(ControlId::Nav(Nav::Record)) => self.toggle_record(),
             InputEvent::Released(ControlId::Nav(Nav::Record)) => {}
             InputEvent::Pressed(control) if self.seq.rec && pad_of(control).is_some() => self.pad_hit(control),
+            InputEvent::Pressed(ControlId::Nav(Nav::TrackPrev)) if self.shift => self.copy_track(),
+            InputEvent::Pressed(ControlId::Nav(Nav::TrackNext)) if self.shift => self.paste_track(),
+            InputEvent::Pressed(ControlId::Nav(Nav::TrackPrev)) if !self.seq.held.is_empty() => self.copy_step(),
+            InputEvent::Pressed(ControlId::Nav(Nav::TrackNext)) if !self.seq.held.is_empty() => self.paste_steps(),
+            InputEvent::Pressed(ControlId::Nav(Nav::PageUp)) if !self.seq.held.is_empty() => self.clear_locks(),
             InputEvent::Pressed(ControlId::Nav(Nav::TrackPrev)) => self.select_voice(-1),
             InputEvent::Pressed(ControlId::Nav(Nav::TrackNext)) => self.select_voice(1),
             InputEvent::Pressed(control) if step_of(control).is_some() => {
                 let step = step_of(control).unwrap_or(0);
-                if self.seq.held.is_empty() {
-                    self.seq.used = false;
-                }
                 if !self.seq.held.contains(&step) {
                     self.seq.held.push(step);
+                    self.seq.used.retain(|s| *s != step);
                 }
             }
             InputEvent::Released(control) if step_of(control).is_some() => {
@@ -181,7 +239,9 @@ impl Prk4Profile {
     fn release_step(&mut self, step: usize) {
         let Some(at) = self.seq.held.iter().position(|s| *s == step) else { return };
         self.seq.held.remove(at);
-        if self.seq.used || !self.seq.known() {
+        let used = self.seq.used.contains(&step);
+        self.seq.used.retain(|s| *s != step);
+        if used || !self.seq.known() {
             return;
         }
         let shift = self.shift;
@@ -197,7 +257,7 @@ impl Prk4Profile {
         let held = self.seq.held.clone();
         let voice = self.seq.voice;
         if !held.is_empty() {
-            self.seq.used = true;
+            self.seq.mark_used();
         }
         let rec_step = self.seq.playing_step(voice).filter(|&p| self.seq.rec && self.seq.row().steps[p].on);
         match (row, held.is_empty()) {
@@ -250,18 +310,26 @@ impl Prk4Profile {
         self.edit_voice_steps(self.seq.voice, steps, edit)
     }
 
+    /// Shows `want` as the selected voice's row, queuing the `step` requests that get there.
+    pub(super) fn edit_steps_to(&mut self, want: Row) {
+        let old = self.seq.row();
+        let requests = step_requests(&old, &want, self.seq.voice);
+        self.edit_row(want, requests);
+    }
+
     /// [`Self::edit_steps`] on voice `voice` (0-based).
-    fn edit_voice_steps(&mut self, voice: usize, steps: &[usize], edit: impl Fn(seq::Step) -> seq::Step) -> Row {
+    pub(super) fn edit_voice_steps(
+        &mut self,
+        voice: usize,
+        steps: &[usize],
+        edit: impl Fn(seq::Step) -> seq::Step,
+    ) -> Row {
         let old = self.seq.rows.shown()[voice];
         let mut want = old;
         for &s in steps {
             want.steps[s] = edit(old.steps[s]);
         }
-        let requests: Vec<Value> = steps
-            .iter()
-            .filter(|&&s| want.steps[s] != old.steps[s])
-            .map(|&s| want.steps[s].request(old.steps[s], voice, s))
-            .collect();
+        let requests = step_requests(&old, &want, voice);
         self.edit_voice_row(voice, want, requests);
         want
     }
@@ -321,7 +389,7 @@ impl Prk4Profile {
                 let id = param_id(DESTS[usize::from(col)], self.seq.voice);
                 let locked = held && self.seq.held.iter().any(|&s| row.steps[s].locks[usize::from(col)].is_some());
                 #[allow(clippy::cast_possible_truncation)]
-                let level = self.value(&id).map_or(MUTED_DIM, |v| (0.15 + 0.85 * v) as f32);
+                let level = self.value(&id).map_or(MUTED_DIM, |v| (KNOB_LED_FLOOR + (1.0 - KNOB_LED_FLOOR) * v) as f32);
                 Some(if locked { Rgb::WHITE } else { colour.scaled(level) })
             }
             ControlId::Encoder { row: 1, col } if held => STEP_OPTIONS.get(usize::from(col)).map(|_| SEQ_COLOUR),
@@ -358,6 +426,16 @@ impl Prk4Profile {
     }
 
     /// OLED idle text on SEQ (`SEQ V2  LEN 16`).
+    /// The SEQ home grid of the selected voice, once PRK-4 reported its pattern.
+    pub(super) fn seq_grid(&self) -> Option<Grid> {
+        let seq = &self.seq;
+        seq.known().then(|| Grid {
+            trigs: seq.row().steps.map(|s| s.on),
+            playhead: seq.playing_step(seq.voice),
+            held: seq.held.clone(),
+        })
+    }
+
     pub(super) fn seq_title(&self) -> String {
         if !self.seq.known() {
             return "SEQ  NO PATTERN".to_owned();

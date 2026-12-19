@@ -84,7 +84,13 @@ impl<P: PortProvider> Hub<P> {
 
     /// Switches to profile `index` on the open connection (ports stay open).
     pub fn switch_profile(&mut self, index: usize) -> bool {
-        let ok = self.profiles.switch_to(index);
+        self.switch_profile_with(index, |_| {})
+    }
+
+    /// Like [`Self::switch_profile`], calling `between` with the old profile's index after it left
+    /// and before the new one enters.
+    pub fn switch_profile_with(&mut self, index: usize, between: impl FnOnce(usize)) -> bool {
+        let ok = self.profiles.switch_to_with(index, between);
         if ok {
             self.status.push(format!("profile {}", self.profiles.name()));
         }
@@ -109,6 +115,11 @@ impl<P: PortProvider> Hub<P> {
     /// The instrument the user selected in the picker since the last call.
     pub fn take_pick(&mut self) -> Option<Target> {
         self.picked.take()
+    }
+
+    /// Whether the OLED draws graphics (false after the text-only fallback, H17).
+    pub fn oled_graphics(&self) -> bool {
+        self.oled.graphics()
     }
 
     /// Who the controller is handed back to, if it is.
@@ -148,6 +159,11 @@ impl<P: PortProvider> Hub<P> {
         self.process_input(now);
         self.refresh_leds();
         self.refresh_oled(now);
+    }
+
+    /// Leaves the active profile before quitting (PRK-4: macros and our offsets back to neutral).
+    pub fn leave_profile(&mut self) {
+        self.profiles.leave_active();
     }
 
     /// Hands the controller back (LEDs off, display released, DAW mode off) and closes the ports.
@@ -260,8 +276,13 @@ impl<P: PortProvider> Hub<P> {
 
     fn refresh_oled(&mut self, now: Instant) {
         let (profiles, picker) = (&self.profiles, &self.picker);
-        let commands =
-            self.oled.render(now, |bitmap| if picker.is_open() { picker.draw(bitmap) } else { profiles.draw(bitmap) });
+        let commands = self.oled.render(now, |bitmap, graphics| {
+            if picker.is_open() {
+                picker.draw(bitmap);
+            } else {
+                profiles.draw(bitmap, graphics);
+            }
+        });
         self.send_display(commands);
     }
 

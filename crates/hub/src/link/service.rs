@@ -65,11 +65,20 @@ pub struct LinkService {
 impl LinkService {
     /// Starts the link thread watching `dir`.
     pub fn start(dir: PathBuf) -> std::io::Result<Self> {
+        Self::start_queued(LinkManager::new(dir), Vec::new())
+    }
+
+    /// Starts the link thread on `link` with `queued` already in its inbox, so the first loop
+    /// drains them as one batch (tests use this to make batch ordering deterministic).
+    /// - `link`: the manager the thread owns (it may have scanned already).
+    /// - `queued`: commands handed to the thread before it starts.
+    pub fn start_queued(link: LinkManager, queued: Vec<Command>) -> std::io::Result<Self> {
         let (commands, inbox) = mpsc::channel();
         let (outbox, updates) = mpsc::channel();
-        let thread = std::thread::Builder::new()
-            .name("xlch-link".into())
-            .spawn(move || run(LinkManager::new(dir), &inbox, &outbox))?;
+        for command in queued {
+            let _ = commands.send(command);
+        }
+        let thread = std::thread::Builder::new().name("xlch-link".into()).spawn(move || run(link, &inbox, &outbox))?;
         Ok(Self { commands: Some(commands), updates, thread: Some(thread) })
     }
 
@@ -122,7 +131,13 @@ fn run(mut link: LinkManager, inbox: &Receiver<Command>, outbox: &Sender<LinkUpd
         };
         let batch: Vec<Command> = first.into_iter().chain(inbox.try_iter()).collect();
         for command in coalesce(batch) {
+            let pick = matches!(command, Command::Pick(_));
             execute(&mut link, command, outbox);
+            // Announce a picked connection before any later command's reply, or the profile's
+            // reconnected() would clear that reply (#3).
+            if pick {
+                announce_new_connection(&mut link, &mut seen_generation, outbox);
+            }
         }
         // Tick on time even under steady command traffic (knob turns), so rescans and
         // reconnects are never starved.
@@ -131,12 +146,7 @@ fn run(mut link: LinkManager, inbox: &Receiver<Command>, outbox: &Sender<LinkUpd
             link.tick(now);
             last_tick = Some(now);
         }
-        // A new generation means a new connection (a reconnect, or a pick that swapped instances
-        // without the client ever being absent between loops).
-        if link.client().is_some() && link.generation() != seen_generation {
-            seen_generation = link.generation();
-            on_connect(&mut link, outbox);
-        }
+        announce_new_connection(&mut link, &mut seen_generation, outbox);
         for event in link.events() {
             let _ = outbox.send(LinkUpdate::Event(event));
         }
@@ -175,6 +185,15 @@ fn execute(link: &mut LinkManager, command: Command, outbox: &Sender<LinkUpdate>
             };
             let _ = outbox.send(LinkUpdate::Status(format!("link: set {id}: {failure}")));
         }
+    }
+}
+
+/// A new generation means a new connection (a reconnect, or a pick that swapped instances
+/// without the client ever being absent between loops).
+fn announce_new_connection(link: &mut LinkManager, seen_generation: &mut u64, outbox: &Sender<LinkUpdate>) {
+    if link.client().is_some() && link.generation() != *seen_generation {
+        *seen_generation = link.generation();
+        on_connect(link, outbox);
     }
 }
 

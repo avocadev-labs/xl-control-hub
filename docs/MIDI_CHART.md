@@ -12,7 +12,7 @@ setting is that choice (export/import: DECISIONS #11).
 
 | Profile | Pages (Page ◂ ▸) |
 |---|---|
-| PRK-4 | SOUND, MIXER, MOD, SEQ, PERFORM, MASTER FX |
+| PRK-4 | SOUND, ENGINE, MIXER, MOD, SEQ, PERFORM, MASTER FX |
 | AVOCADO DRUMS | its own pages (pass-through, Page buttons go to AVOCADO DRUMS) |
 | Echo | ECHO 1, ECHO 2 |
 | Ableton Live / Generic MIDI | none: the controller is handed back |
@@ -21,20 +21,21 @@ setting is that choice (export/import: DECISIONS #11).
 
 All four voices at once, no voice selection: columns 1-2 = voice 1, 3-4 = voice 2, 5-6 = voice 3,
 7-8 = voice 4 (`_n` below = the voice number). Column A is the odd column, B the even one.
-LEDs use the voice colours V1 #ff7a1a, V2 #f2c14e, V3 #35c4b5, V4 #5b8cff (encoders dimmed by
+LEDs use the voice colours V1 red #ff1818, V2 orange #ff8000, V3 purple #a030ff, V4 cyan #00e0ff
+(brief v2, H11; same constants in the window; encoders dimmed by
 value). Values come back from PRK-4 (`changed`, `value`, `list` after `preset`), so mouse,
 automation and preset loads update LEDs, the OLED and fader targets. Nothing is sent on page entry.
 
 | Control | Param id | Message in | Behaviour |
 |---|---|---|---|
-| Encoder row 1, A | `tune_n` | relative CC | 1/128 per detent, clamped |
-| Encoder row 2, A | `decay_n` | relative CC | as above |
-| Encoder row 3, A | `p1_n` | relative CC | as above |
-| Encoder row 1, B | `p2_n` | relative CC | as above |
-| Encoder row 2, B | `drive_n` | relative CC | as above |
-| Encoder row 3, B | `send_n` | relative CC | as above |
-| Fader A | `cut_n` | absolute CC | soft takeover: sends only after reaching/crossing the value; OLED shows ▲/▼ until caught |
-| Fader B | `level_n` | absolute CC | as above |
+| Encoder row 1, A | `tune_n` | relative CC | TUNE; 1/128 per detent, clamped |
+| Encoder row 1, B | `decay_n` | relative CC | DECAY; as above |
+| Encoder row 2, A | `p1_n` | relative CC | P1 (algorithm-dependent name from PRK-4); as above |
+| Encoder row 2, B | `p2_n` | relative CC | P2 (algorithm-dependent name); as above |
+| Encoder row 3, A | `cut_n` | relative CC | CUTOFF; as above |
+| Encoder row 3, B | `drive_n` | relative CC | DRIVE; as above |
+| Fader A (left) | `level_n` | absolute CC | VOLUME; soft takeover: sends only after reaching/crossing the value; OLED shows ▲/▼ until caught |
+| Fader B (right) | `send_n` | absolute CC | FX SEND; as above |
 | Button row 1, A | `algo_n` | button CC | ALGO ▸: next position (wraps); SHIFT: ◂ ALGO |
 | Button row 1, B | `mode_n` | button CC | MODE ▸: next position (wraps); SHIFT: ◂ MODE |
 | Button row 2, A | `filter_n` | button CC | VCF LP → BP → HP (cycles); SHIFT: TRIG (link `trig`, velocity 1; LED dim voice colour, full for 120 ms on a hit) |
@@ -42,8 +43,17 @@ automation and preset loads update LEDs, the OLED and fader targets. Nothing is 
 
 Stepped params (ALGO, MODE, VCF) step through PRK-4's `steps` (positions = steps + 1) and wrap at
 the ends: forward from the last position goes to the first, SHIFT back from the first to the last.
-Touching or moving a control shows voice, parameter and PRK-4's `text` on the OLED for 1.5 s; the
-page name shows for 1 s on page entry. Knob traffic is coalesced: at most one pending `set` per
+OLED (H12): home screen `PRK-4` / `01 SOUND` / info line (`NO LINK` until PRK-4 sent its params,
+then `V1  V2  V3  V4` with muted voices as `--`; on SEQ the SEQ status). On the voice pages the info
+line is PRK-4's `status` line (below). Page entry pops up `PAGE n/7` for 1 s. Touching or moving a control
+shows `V1 KICK` (V2 TOM, V3 SNARE, V4 HAT; `GLOBAL` for global params), the parameter and PRK-4's
+`text`; it stays while touched and for 1.5 s after release or the last move, then home returns.
+OLED graphics (H17): continuous values get a bar under the value, the VCF type an LP/BP/HP icon,
+PERFORM offsets, ASSIGN depths and CONTROL ALL deltas a bipolar bar (centre mark), macro faders,
+SCENE A>B and the MOD hold depth a bar; the page pop-up adds 7 page squares, home a 4-voice strip
+(filled = playing, outline = muted, underline = solo), SEQ home a 16-step grid (trigs, playhead
+underline, held steps boxed), and the `PRK-4` logo until the link is up. After 3 unacknowledged
+frames in a row the OLED falls back to the text-only pictures until the next connect. Knob traffic is coalesced: at most one pending `set` per
 param (latest value wins) on the link thread. A set equal to the current value is not sent.
 While you keep turning or moving a control you own it: automation on that same parameter is
 ignored until ~200 ms after you stop. A preset load clears this and its values are taken at once.
@@ -60,9 +70,38 @@ within ~200 ms shows PRK-4's last reported state again (and ends solo). The OLED
 (an older PRK-4 never does), and go dark again on every new connection (reconnect or another
 PRK-4 picked) until that PRK-4 sends `mutes`, so no state or solo carries over between instances.
 
+## PRK-4 · ENGINE
+
+Page 2 (E3, approved mock-up 2026-12-17). Same voice columns and colours as SOUND.
+
+| Control | Param id | Behaviour |
+|---|---|---|
+| Encoder row 1, A / B | `p1_n` / `p2_n` | relative, 1/128 per detent |
+| Encoder row 2, A / B | `e_n` / `f_n` | as above |
+| Encoder row 3, A / B | `g_n` / `h_n` | as above |
+| Fader A / B | `crush_n` / `ring_n` | soft takeover |
+| Button row 1, A / B | `algo_n` / `mode_n` | ALGO ▸ / MODE ▸; SHIFT: ◂ |
+| Button row 2, A | link `trig` | TRIG |
+| Button row 2, B | link `mute` | MUTE; SHIFT: SOLO (as on SOUND) |
+
+**Names:** P1, P2 and E..H show PRK-4's names for the voice's ALGO/MODE (link `labels` event) on
+the OLED, on SOUND too; a control PRK-4 has no name for (`null`) is dark and ignores input. Before
+any `labels` arrived the generic names (`PARAM 1`, `PARAM E`, ...) apply.
+**ALGO/MODE positions:** on SOUND and ENGINE the Hub steps through positions 1-3 only (PRK-4's 4th
+repeats the 3rd); PRK-4's params and automation are unchanged.
+**Step locks:** hold a step on SEQ and page to SOUND or ENGINE while holding: the held voice's
+encoders, faders and ALGO/MODE buttons write locks to the held steps (link `step` `lock`) instead
+of the base value; the OLED shows `<NAME> [LOCK]` and the locked value, and names follow the
+step's locked ALGO/MODE. SHIFT + turn (or SHIFT + ALGO/MODE) removes that one lock. Other voices
+edit normally. The held voice's encoders whose param is locked on any held step light white (MOD
+hold feedback still wins). A fader writes no lock until it picks up the first held step's value (its
+lock, else the base value; OLED shows the usual ▲/▼ hint); a change of held steps, or the hold
+ending, makes the faders catch again. With several steps held, the fader picks up the first held step's value, then writes to all held steps. A locked control on a muted voice is dimmed white. The hold survives SEQ ↔ SOUND ↔ ENGINE; releasing the step on another page ends it
+without toggling the trig; any other page drops it.
+
 ## PRK-4 · MIXER
 
-Page 2 (Page ▸ from SOUND, Page ◂ back: the Hub's existing page engine; nothing is sent on page
+Page 3 (Page ▸ from ENGINE, Page ◂ back: the Hub's existing page engine; nothing is sent on page
 switch, LEDs and OLED are redrawn and the page name shows for 1 s). Same voice columns and colours
 as SOUND. No pan: PRK-4 has a mono output.
 
@@ -71,11 +110,11 @@ as SOUND. No pan: PRK-4 has a mono output.
 | Encoder row 1, A | `drive_n` | relative, 1/128 per detent |
 | Encoder row 2, A | `cut_n` | as above |
 | Encoder row 3, A | `decay_n` | as above |
-| Encoder row 1, B | `send_n` | as above; also moves the FX send fader's takeover target (the fader must catch again) |
+| Encoder row 1, B | `send_n` | as above; also moves the FX send fader (right)'s takeover target (the fader must catch again) |
 | Encoder row 2, B | — | dark: LFO depth has no per-voice param in PRK-4 (only global `lfo_level`, MOD page) |
 | Encoder row 3, B | `tune_n` | relative |
-| Fader A | `send_n` | soft takeover (shares the value with encoder row 1 B) |
-| Fader B | `level_n` | soft takeover |
+| Fader A (left) | `level_n` | soft takeover, VOLUME as on SOUND |
+| Fader B (right) | `send_n` | soft takeover (shares the value with encoder row 1 B) |
 | Button row 1, A | link `mute` | MUTE toggle; SHIFT: MUTE all (any voice unmuted → mute all, else unmute all; ends solo without restoring). LED dim, lit when all muted |
 | Button row 1, B | Hub SOLO | SOLO as on SOUND; SHIFT: SOLO clear (end solo, restore the earlier mutes; nothing without a solo). LED dim, lit while a solo is on |
 | Button row 2, A | link `trig` | TRIG, with or without SHIFT |
@@ -85,7 +124,7 @@ MUTE/SOLO state is shared with SOUND (same rules as H3b: dark until PRK-4 sent `
 
 ## PRK-4 · MOD
 
-Page 3 (Page ▸ from MIXER; menu colour #b07cff). Approved mock-up (2026-12-16):
+Page 4 (Page ▸ from MIXER; menu colour #b07cff). Approved mock-up (2026-12-16):
 https://claude.ai/artifact/Fy4uDnnespVVrpkkGQZQ5G. Same voice columns and colours as SOUND.
 DEST/DEPTH are each voice's LFO route, saved with PRK-4's pattern (link `route` / `routes`, not
 host params).
@@ -111,15 +150,48 @@ DEST/DEPTH stay dark and do nothing until PRK-4 sent `routes` (an older PRK-4 ne
 forgotten on a new connection, and revert to PRK-4's last report on `busy`/error or no echo
 within 1 s (the same pending logic as mutes, `prk4/pending.rs`).
 
+### MOD hold gesture (Solo/Arm, any page, H13)
+
+| While Solo/Arm is held | Behaviour |
+|---|---|
+| Encoder LEDs | an encoder on a voice's LFO destination full colour, other destination params dim, the rest dark |
+| Touch a voice encoder | its param becomes the voice's LFO destination (link `route`). If the voice has another one: OLED `V2 TOM LFO > CUT` / `REPLACE DECAY?` / `TURN=YES`, nothing sent |
+| Turn it | on the destination: depth ±1 step (0.1..0.8, OLED `DEPTH 10%..80%`); after the warning: replaces the destination, keeps the depth |
+| SHIFT + touch | removes the voice's destination if it is this param (`dest` null), else `LFO NOT ON …` |
+| OLED | `V2 TOM` / `LFO > DECAY` / `DEPTH 60%` |
+| Release Solo/Arm | normal editing again |
+
+Only encoders whose param is one of PRK-4's eight route destinations (tune, decay, p1, p2, cut,
+drive, send, level) take part; other encoders do nothing while held (no accidental edits). SHIFT +
+Solo/Arm is ASSIGN (H15) and does not start MOD. Nothing happens until PRK-4 sent `routes`.
+
+### CONTROL ALL (Mute/Select, SOUND / ENGINE / MIXER / MOD, H14)
+
+| Gesture | Behaviour |
+|---|---|
+| Hold Mute/Select | a voice encoder (or a caught voice fader) moves that param on all four voices by the same amount; OLED `ALL VOICES` / `DECAY` / `+24%` |
+| Double-tap | latches it (OLED `ALL LATCHED`); tap again unlatches |
+| SHIFT + Mute/Select | restores every param moved in the last gesture to its start values (`ALL RESTORED`) |
+
+Each voice keeps its start value plus one shared change (unclamped), so the original spacing comes
+back after hitting 0 or 1. Not on SEQ, PERFORM or MASTER FX (`VOICE PAGES ONLY`), not while a step
+is held (step locks win), not while Solo/Arm is held (MOD hold wins), not for ALGO/MODE. A voice
+whose ENGINE control is dark (PRK-4 `labels`) is left alone.
+
 ## PRK-4 · SEQ
 
-Page 4 (Page ▸ from MOD; menu colour #5fd38a). Approved mock-up (2026-12-16):
+Page 5 (Page ▸ from MOD; menu colour #5fd38a). Approved mock-up (2026-12-16):
 https://claude.ai/artifact/EXgr18uS1TDF4JopyBWsJi (tabs "steps", "hold a step" and "RECORD").
 Steps live in PRK-4's saved pattern (link `step` / `track` / `pattern` / `playhead`, not host params).
 
 | Control | Behaviour |
 |---|---|
-| Track ◂ ▸ | select voice V1..V4 (lit where another voice exists). OLED `SEQ V2` |
+| Track ◂ ▸ | no step held: select voice V1..V4 (lit where another voice exists). OLED `SEQ V2` |
+| Track ◂ (steps held) | copy the first held step: trig, accent, chance, ratchet, odds and all locks. OLED `V2 TOM STEP 05 COPIED`; a step with a VCF switch lock is refused (`VCF: NO COPY`, the link cannot write it) |
+| Track ▸ (steps held) | paste the copied step onto every held step. OLED `V2 TOM PASTED x3` (`NOTHING COPIED` before a copy) |
+| Page ▲ (steps held) | clear every lock of the held steps, trig and options kept. OLED `V2 TOM LOCKS CLEARED`. With no step held Page ▲ changes page as before |
+| SHIFT + Track ◂ / ▸ | copy / paste the selected voice's 16 steps (switch voice in between to copy a track to another voice). OLED `TRACK COPIED` / `TRACK PASTED` |
+| SHIFT + RECORD | undo the last paste, track paste or lock clear (one level). OLED `V2 UNDO`; `NOTHING TO UNDO` |
 | Buttons row 1 / row 2 | steps 1-8 / 9-16 of the selected voice. Tap = trig on/off (off also clears accent, chance, ratchet, odds, locks); SHIFT + tap = accent on/off (turns the trig on). LED: empty = dark, steps 1-4 and 9-12 faintly lit; trig = voice colour dim; accent = full; playhead (only while PRK-4 plays) and held steps = white |
 | Encoder row 1, cols 1-8 | no step held: the voice's tune/decay/p1/p2/cut/drive/send/level (`<param>_n`, live, relative). Steps held: lock that param on the held steps, relative from the lock or the voice value; SHIFT + turn removes the lock. OLED `V2 STEP 9 CUT 0.62`. LED white while a held step has that lock |
 | Encoder row 2, cols 1-6 | no step held: LEN 1..16, SHUFFLE 0..15, GROOVE off/A/B/C/RND, DIVIDE (x1 → /4/3 → /2 → /4 → /8), MULTIPLY (x1 → x3/2 → x2 → x4), PLAY MODE FWD/BWD/PP/RND; one notch per turn event, clamped. DIVIDE and MULTIPLY share PRK-4's one `rate` (the panel's DIVIDE/MULTIPLY keys); each lit when the rate is on its side of x1 |
@@ -127,10 +199,10 @@ Steps live in PRK-4's saved pattern (link `step` / `track` / `pattern` / `playhe
 | Encoder row 3 | dark |
 | Faders 1-4 | `level_1`..`level_4`, soft takeover; faders 5-8 dark |
 | RECORD | toggles record (lit red; OLED `REC V2  STEP 7`, the selected voice's playing step). Off on leaving the page, on a profile switch and on reconnect. Needs the pattern (dark before) |
-| PLAY | dark: PRK-4's transport belongs to the host (standalone: its own PLAY), no link request |
+| PLAY | `transport` (SHIFT: `tap`), see PRK-4 · Transport; a host plugin answers `HOST TRANSPORT` |
 
-A step press only toggles on release, and not if an encoder turned while it was held (like the
-panel). The page is dark until PRK-4 sent all four `pattern` events, is forgotten on a new
+A step press only toggles on release, and not if an encoder turned or a copy/paste/clear gesture
+ran while it was held (like the panel). The page is dark until PRK-4 sent all four `pattern` events, is forgotten on a new
 connection, and edits revert on `busy`/error or no echo within 1 s (`prk4/pending.rs`).
 
 ### SEQ · RECORD
@@ -149,16 +221,20 @@ REC in its window).
 
 ## PRK-4 · PERFORM
 
-Page 5 (Page ▸ from SEQ; menu colour #ff4f8b). Approved mock-up "Page 5 · PERFORMANCE". Encoders and
+Page 6 (Page ▸ from SEQ; menu colour #ff4f8b). Approved mock-up "Page 5 · PERFORMANCE". Encoders and
 faders move temporary offsets that PRK-4 adds on top of the saved sound (after p-locks and the LFO,
 clamped 0..1; PRK-4 DECISIONS §44). Offsets are not host params, never written into the preset, and
 cleared when PRK-4 loads a state. Same voice columns and colours as SOUND (cols 1-2 V1 … 7-8 V4).
 
 | Control | Link | Behaviour |
 |---|---|---|
-| Encoder rows 1-3, A | `offset` `cut` / `drive` / `p1` | relative, 1/128 per detent, offset -1..+1. OLED `V2 VCF CUT +0.15`. LED brighter the larger the offset |
+| Encoder rows 1-3, A | `offset` `cut` / `drive` / `p1` | relative, 1/128 per detent, offset -1..+1. OLED `V2 CUTOFF +0.15`. LED brighter the larger the offset |
 | Encoder rows 1-3, B | `offset` `p2` / `send` / `level` | as column A |
-| Fader A / B | `offset` `tune` / `decay` | absolute, centre = no offset, soft takeover from the current offset |
+| Faders 1-7 | `offset` (sums) | macros M1-M7 (H15): bottom = neutral, position × depth added to each destination; soft takeover. OLED `M1 GLOBAL FILTER` / `4 DEST` / `50%` (M5 DELAY THROW defaults: V1/V3 `send`, global `bbd_feedback` and `master_send`, H18b) |
+| Fader 8 | `offset` (sums) | M8 SCENE MORPH (H15b): bottom = scene A as captured (neutral), top = scene B, linear between; nothing until both scenes are stored; soft takeover. OLED `SCENE A>B` / `A SET  B --` / `42%` |
+| Play | `offset` (none if unchanged) | store scene A (fader 8 below half) or B (half and above): our current offsets, without a jump |
+| SHIFT + Play | `offset` | clear both scenes |
+| SHIFT + fader A / B | `offset` `tune` / `decay` | absolute, centre = no offset, soft takeover from the current offset (moved under SHIFT by H15) |
 | Button row 1, A | `trig` | TRIG; SHIFT: SOLO |
 | Button row 1, B | `mute` | MUTE (SHIFT: MUTE) |
 | Button row 2, A | — | HOLD fx: dark, PRK-4 has no FX hold/freeze (BBD: time, feedback, rate, depth, long, dark) |
@@ -166,18 +242,30 @@ cleared when PRK-4 loads a state. Same voice columns and colours as SOUND (cols 
 | SHIFT + row 2, A | `filter_n` | VCF ▸ (host param, wraps) |
 | SHIFT + row 2, B | `offset_reset` null | RESET all voices; lit while any voice has an offset |
 
+Macro defaults: M1 GLOBAL FILTER all cutoffs, M2 DECAY all decays, M3 GLOBAL PITCH all tunes,
+M4 DESTRUCTION kick/tom drive + snare/hat P1, M5 DELAY THROW all voice FX sends, M6 KICK MORPH kick
+P1/P2/decay/drive, M7 BUILD UP snare P1/decay + hat decay/cutoff. PRK-4 gets one absolute offset per
+(voice, param): the Hub sends manual + every macro's share, clamped -1..+1 (DECISIONS #17).
+SHIFT RESET also returns the macros to neutral.
+
+**ASSIGN (SHIFT + Solo/Arm, any page):** hold, touch a macro fader (1-7), touch a voice encoder on
+any voice page or PERFORM, turn for ±depth (1/128 per detent), release Solo/Arm to save. OLED
+`M3 GLOBAL PITCH` / `V2 TOM > TUNE` / `+12` (depth in %). SHIFT + touch removes a destination
+(`REMOVED`); a fifth is refused (`4 DEST MAX`). Saved in `prk4_macros.json` and the settings export,
+never in PRK-4 presets; fader positions and offsets are never saved.
+
 Offset controls stay dark until PRK-4 sent `offsets` (an older PRK-4 never does), are forgotten on a
 new connection, and revert on `busy`/error or no echo within 1 s (`prk4/pending.rs`). Values travel
 on a 1/256 grid so PRK-4's f32 echo compares exactly.
 
 ## PRK-4 · MASTER FX
 
-Page 6 (Page ▸ from PERFORM; menu colour #5bc8ff). Approved mock-up "Page 6 · MASTER FX": a global
+Page 7 (Page ▸ from PERFORM; menu colour #5bc8ff). Approved mock-up "Page 6 · MASTER FX": a global
 page, not split in four. Same param plumbing as SOUND: encoders relative (1/128 per detent), faders
 absolute with soft takeover, pending sets confirmed by PRK-4's `changed` echo, OLED `BBD TIME <PRK-4
 text>`. A param on both an encoder and a fader shares one value: an encoder turn makes the fader
 catch again (as MIXER's FX send). Nothing is sent on page entry. LEDs #5bc8ff; encoders brighter
-with the value, switches lit when on.
+with the value, switches lit when on; the voice sends in their voice colour.
 
 | Control | Param | Behaviour |
 |---|---|---|
@@ -185,17 +273,48 @@ with the value, switches lit when on.
 | Encoder row 1, cols 5-6 | `bbd_dark`, `bbd_long` | switch: turn right = on, left = off |
 | Encoder row 1, cols 7-8 | `master_send`, `master_threshold` | relative (SEND, COMP THR) |
 | Encoder row 2, cols 1-2 | `master_amount`, `master_volume` | relative (COMP AMOUNT, VOLUME); cols 3-8 dark |
-| Encoder row 3 | — | dark |
+| Encoder row 3, cols 1-4 | `send_1` … `send_4` | relative (FX SEND of V1..V4, voice colour; same param as the SOUND and MIXER right fader, which catch again after a turn); cols 5-8 dark |
 | Faders 1-5 | `bbd_time`, `bbd_feedback`, `master_send`, `master_threshold`, `master_amount` | soft takeover |
 | Faders 6-7 | — | dark |
 | Fader 8 | `master_volume` | soft takeover |
 | Button row 1, cols 1-2 | `bbd_long`, `bbd_dark` | toggle; lit when on |
-| Button row 1, col 8 | — | Tap: dark. PRK-4 keeps its standalone tempo in saved state, but the link has no request to set it |
+| Button row 1, col 8 | — | Tap: dark (tap is SHIFT + Play, see Transport) |
 | Button row 2, col 1 | `mute` ×4 | MUTE all (not a toggle); lit while all are muted. Ends solo |
 | Button row 2, col 2 | `mute` ×4 | Unmute all; lit while any is muted. Ends solo |
-| Button row 2, cols 7-8 | — | Stop / Play: dark, the host controls transport (as SEQ PLAY) |
+| Button row 2, cols 7-8 | — | Stop / Play: dark (transport is the Play nav button, see Transport) |
 
 MUTE all / Unmute stay dark until PRK-4 sent `mutes` and revert like any mute (`prk4/mutes.rs`).
+
+## PRK-4 · Transport (every page but PERFORM, H18b)
+
+| Control | Link | Behaviour |
+|---|---|---|
+| Play | `transport` | start if PRK-4's last `status` says stopped, else stop. Standalone only: a plugin answers `host transport`, OLED `HOST TRANSPORT` |
+| SHIFT + Play | `tap` | tap tempo (standalone; same `HOST TRANSPORT` in a host) |
+
+On PERFORM, Play and SHIFT + Play stay the scene store/clear (H15b). Home screen of the voice pages:
+`138 BPM > | KIT 01*` from `status` (`>` = playing, `--` without a tempo; `KIT nn` for panel slots
+1..16, else the kit name in capitals cut to fit 21 characters; `*` = modified; no kit part when
+PRK-4 sends `kit: null` or no `kit`), the same line on the graphics and text-fallback screens.
+
+## DFAM COMPANION (H19b, DECISIONS #28)
+
+Picked like a PRK-4 instance (Mode, picker entry `DFAM COMPANION`). Page ◂ ▸: PANEL / STEPS, pop-up `PAGE n/2`.
+Touch or move: OLED shows name, the Companion's text and a bar; in EXTERNAL (`hand_set`) the title is
+`EXT: SET BY HAND` for every control but TEMPO, whose LEDs dim. SHIFT = fine (1/8).
+
+| Control | 1 PANEL | 2 STEPS |
+|---|---|---|
+| Encoders row 1 | VCO DECAY, VCO 1 EG AMT, VCO 1 FREQ, 1>2 FM AMT, VCO 2 EG AMT, VCO 2 FREQ, NOISE/VCF MOD, TEMPO | PITCH 1-8 |
+| Encoders row 2 | VCO 1 LEVEL, NOISE/EXT LVL, VCO 2 LEVEL, CUTOFF, RESONANCE, VCF EG AMT, VCF DECAY, VCA DECAY | VELOCITY 1-8 |
+| Encoders row 3 | PITCH 1-8 | col 1-2 PITCH ROW / SCALE (dark: not on the link yet), col 8 VOLUME |
+| Faders | VELOCITY 1-8 (soft takeover) | PITCH 1-8 (soft takeover) |
+| Buttons row 1 | steps 1-8: LED = velocity, white = playhead, green = held; hold = PITCH/VELOCITY edit the held steps | same |
+| Buttons row 2 | VCO 1 WAVE, HARD SYNC, VCO 2 WAVE, SEQ PITCH MOD, VCF, VCA EG (tap next, SHIFT back); TRIGGER, ADVANCE (not on the link yet) | same |
+| Track ◂ ▸ | rotate pitch + velocity rows one step (16 sets) | same |
+| Mute/Select | CONTROL ALL (hold + turn a PITCH/VELOCITY control = all 8); SHIFT+Mute restores | same |
+| Solo/Arm, Rec | dark (no LFO, no recording) | same |
+| Play | green while running; RUN/STOP stays in the Companion (no transport request yet) | same |
 
 ## Instrument picker (any profile)
 
@@ -211,6 +330,11 @@ ABLETON LIVE, GENERIC MIDI. While the picker is open, no control reaches the ins
 of the press that selected is swallowed too. Open: Page ◂ ▸ and Track ◂ ▸ lit white, Play green.
 
 The menu bar item and window offer the same choices plus automatic.
+The menu bar item always lists **PRK-4** (the standalone app) after Automatic, even when it is not
+running: a click launches `/Applications/PRK-4.app` if needed, brings it to the front, and picks it
+once it links (up to 10 s; if it never links a status line says so and the previous choice stays).
+A running standalone appears only once, as "PRK-4"; plugin instances keep their own entries, and
+picking one also brings its host app to the front (DECISIONS #26).
 
 ## AVOCADO DRUMS (pass-through)
 

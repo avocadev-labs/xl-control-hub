@@ -4,11 +4,12 @@
 
 use avocado_hal::{ControlId, Rgb};
 
+use super::macros;
 use super::mapping::{
     self, LFO_COLOUR, MASTER, MASTER_COLOUR, MOD, MasterButton, PAGES, PERFORM, RouteControl, SEQ, VOICE_COLOURS,
     VOICES, VoiceButton,
 };
-use super::perform::{self, PerformControl};
+use super::perform::{self, FaderControl, PerformControl};
 use super::routes::DESTS;
 use super::seq;
 
@@ -64,7 +65,9 @@ fn controls() -> impl Iterator<Item = ControlId> {
 
 fn colour(page: usize, id: ControlId) -> Rgb {
     match page {
-        MASTER => MASTER_COLOUR,
+        MASTER => mapping::target(page, id, false)
+            .and_then(|t| mapping::voice_of_param(t.param()))
+            .map_or(MASTER_COLOUR, |v| VOICE_COLOURS[v]),
         SEQ if !matches!(id, ControlId::Fader(_)) => SEQ_COLOUR,
         MOD if matches!(id, ControlId::Fader(_) | ControlId::Button { row: 1, col: 0..=2 }) => LFO_COLOUR,
         _ => mapping::voice_of(id).filter(|v| *v < VOICES).map_or(Rgb::WHITE, |v| VOICE_COLOURS[v]),
@@ -135,6 +138,11 @@ fn seq_label(id: ControlId, shift: bool) -> Option<String> {
 }
 
 fn perform_label(id: ControlId, shift: bool) -> Option<String> {
+    match perform::fader(id, shift) {
+        Some(FaderControl::Macro(m)) => return Some(format!("M{} {}", m + 1, macros::NAMES[m])),
+        Some(FaderControl::Scene) => return Some("M8 SCENE MORPH".into()),
+        None => {}
+    }
     let (_, control) = perform::control(id, shift)?;
     Some(match control {
         PerformControl::Offset(param) => format!("{} OFS", mapping::label(DESTS[param])),

@@ -1,4 +1,4 @@
-//! Pure SOUND, MIXER and MOD page mapping: which control drives which PRK-4 parameter, and the value math
+//! Pure SOUND, MASTER FX, MIXER and MOD page mapping: which control drives which PRK-4 parameter, and the value math
 //! (relative encoders, stepped switches, fader soft takeover). No I/O, so it is unit tested.
 
 use avocado_hal::{ControlId, Rgb};
@@ -6,31 +6,34 @@ use avocado_hal::{ControlId, Rgb};
 /// Voices on the page; voice `v` owns columns `2v` (A) and `2v + 1` (B).
 pub const VOICES: usize = 4;
 
-/// Voice colours V1..V4 (approved mock-up).
+/// Voice colours V1 red, V2 orange, V3 purple, V4 cyan (brief v2). Fully saturated so they stay
+/// apart on the XL 3, which takes 7-bit RGB per LED (`led_rgb` drops the low bit) and dims by scaling.
 pub const VOICE_COLOURS: [Rgb; VOICES] =
-    [Rgb(0xff, 0x7a, 0x1a), Rgb(0xf2, 0xc1, 0x4e), Rgb(0x35, 0xc4, 0xb5), Rgb(0x5b, 0x8c, 0xff)];
+    [Rgb(0xff, 0x18, 0x18), Rgb(0xff, 0x80, 0x00), Rgb(0xa0, 0x30, 0xff), Rgb(0x00, 0xe0, 0xff)];
 
 /// Page index of SOUND.
 pub const SOUND: usize = 0;
+/// Page index of ENGINE (algorithm params, CRUSH, RING; E3).
+pub const ENGINE: usize = 1;
 /// Page index of MIXER.
-pub const MIXER: usize = 1;
+pub const MIXER: usize = 2;
 /// Page index of MOD.
-pub const MOD: usize = 2;
+pub const MOD: usize = 3;
 /// Page index of SEQ (steps of one voice, `seq_page`).
-pub const SEQ: usize = 3;
+pub const SEQ: usize = 4;
 /// Page index of PERFORM (temporary offsets, `perform`).
-pub const PERFORM: usize = 4;
-/// Page index of MASTER FX (global BBD, send, compressor, volume; not split per voice).
-pub const MASTER: usize = 5;
+pub const PERFORM: usize = 5;
+/// Page index of MASTER FX (global BBD, send, compressor, volume, plus the four voice FX sends).
+pub const MASTER: usize = 6;
 /// Page names, by index.
-pub const PAGES: [&str; 6] = ["SOUND", "MIXER", "MOD", "SEQ", "PERFORM", "MASTER FX"];
+pub const PAGES: [&str; 7] = ["SOUND", "ENGINE", "MIXER", "MOD", "SEQ", "PERFORM", "MASTER FX"];
 
 /// Colour of the MASTER FX page (approved mock-up).
 pub const MASTER_COLOUR: Rgb = Rgb(0x5b, 0xc8, 0xff);
 
-/// MASTER FX encoders, row 1 then row 2 (row 3 dark). `bbd_dark`/`bbd_long` are switches: turn
-/// right = on, left = off.
-const MASTER_ENCODERS: [[Option<&str>; 8]; 2] = [
+/// MASTER FX encoders, rows 1-3. `bbd_dark`/`bbd_long` are switches: turn right = on, left = off.
+/// Row 3 columns 1-4 = FX send of V1..V4 (brief v2), lit in the voice colour.
+const MASTER_ENCODERS: [[Option<&str>; 8]; 3] = [
     [
         Some("bbd_time"),
         Some("bbd_feedback"),
@@ -42,6 +45,7 @@ const MASTER_ENCODERS: [[Option<&str>; 8]; 2] = [
         Some("master_threshold"),
     ],
     [Some("master_amount"), Some("master_volume"), None, None, None, None, None, None],
+    [Some("send_1"), Some("send_2"), Some("send_3"), Some("send_4"), None, None, None, None],
 ];
 
 /// MASTER FX faders 1-8 (`None` = dark).
@@ -95,20 +99,40 @@ fn master_target(id: ControlId) -> Option<Target> {
 /// Colour of the global LFO controls (MOD menu colour).
 pub const LFO_COLOUR: Rgb = Rgb(0xb0, 0x7c, 0xff);
 
-/// Per page: encoder rows 1-3 of column A, then of column B (PRK-4 ids without the `_<voice>`
-/// suffix). `None` = dark: MIXER's LFO depth slot, because PRK-4 has only a global `lfo_level`;
-/// on MOD, row 1 is DEST/DEPTH ([`route_control`]).
-const ENCODERS: [[[Option<&str>; 3]; 2]; 3] = [
-    [[Some("tune"), Some("decay"), Some("p1")], [Some("p2"), Some("drive"), Some("send")]],
-    [[Some("drive"), Some("cut"), Some("decay")], [Some("send"), None, Some("tune")]],
-    [[None, Some("p1"), Some("cut")], [None, Some("p2"), Some("decay")]],
-];
+/// Encoder rows 1-3 of column A, then of column B (PRK-4 ids without the `_<voice>` suffix).
+type VoiceEncoders = [[Option<&'static str>; 3]; 2];
+
+/// SOUND (brief v2): TUNE | DECAY, P1 | P2, CUTOFF | DRIVE.
+const SOUND_ENCODERS: VoiceEncoders =
+    [[Some("tune"), Some("p1"), Some("cut")], [Some("decay"), Some("p2"), Some("drive")]];
+/// ENGINE (approved mock-up): P1 | P2, E | F, G | H.
+const ENGINE_ENCODERS: VoiceEncoders = [[Some("p1"), Some("e"), Some("g")], [Some("p2"), Some("f"), Some("h")]];
+/// MIXER. `None` = dark: the LFO depth slot, because PRK-4 has only a global `lfo_level`.
+const MIXER_ENCODERS: VoiceEncoders = [[Some("drive"), Some("cut"), Some("decay")], [Some("send"), None, Some("tune")]];
+/// MOD. Row 1 is DEST/DEPTH ([`route_control`]).
+const MOD_ENCODERS: VoiceEncoders = [[None, Some("p1"), Some("cut")], [None, Some("p2"), Some("decay")]];
+
+/// The per-voice encoder table of `page`, if it has one.
+fn voice_encoders(page: usize) -> Option<&'static VoiceEncoders> {
+    match page {
+        SOUND => Some(&SOUND_ENCODERS),
+        ENGINE => Some(&ENGINE_ENCODERS),
+        MIXER => Some(&MIXER_ENCODERS),
+        MOD => Some(&MOD_ENCODERS),
+        _ => None,
+    }
+}
 
 /// MOD faders 1-2 (global; faders 3-8 are dark).
 const MOD_FADERS: [&str; 2] = ["lfo_rate", "lfo_level"];
 
-/// SOUND and MIXER: fader of column A, column B.
-const FADERS: [[&str; 2]; 2] = [["cut", "level"], ["send", "level"]];
+/// SOUND and MIXER (volume always on the left fader), ENGINE: fader of column A, column B.
+fn voice_faders(page: usize) -> [&'static str; 2] {
+    match page {
+        ENGINE => ["crush", "ring"],
+        _ => ["level", "send"],
+    }
+}
 
 /// Normalized change per encoder detent (128 detents end to end).
 pub const ENCODER_STEP: f64 = 1.0 / 128.0;
@@ -116,7 +140,7 @@ pub const ENCODER_STEP: f64 = 1.0 / 128.0;
 /// A fader within this distance of its parameter catches it.
 pub const TAKEOVER_WINDOW: f64 = 0.02;
 
-/// What a control does on the SOUND page.
+/// What a control does on a page.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
     /// Continuous parameter: encoders move it relatively, faders absolutely (soft takeover).
@@ -143,6 +167,15 @@ pub fn param_id(base: &str, voice: usize) -> String {
 fn voice_side(col: u8) -> Option<(usize, usize)> {
     let col = usize::from(col);
     (col < VOICES * 2).then_some((col / 2, col % 2))
+}
+
+/// Voice (0-based) of a per-voice parameter id (`send_3` -> 2); `None` for globals.
+pub fn voice_of_param(param: &str) -> Option<usize> {
+    if is_global(param) {
+        return None;
+    }
+    let voice: usize = param.rsplit_once('_')?.1.parse().ok()?;
+    (1..=VOICES).contains(&voice).then(|| voice - 1)
 }
 
 /// Voice (0-based) of a page control, if it belongs to one.
@@ -184,9 +217,17 @@ pub fn voice_button(page: usize, id: ControlId, shift: bool) -> Option<(usize, V
     }
     let (voice, side) = voice_side(col)?;
     let button = match (page, row, side, shift) {
-        (SOUND, 1, 1, false) | (MIXER, 0, 0, false) | (MOD, 0, 1, false) | (PERFORM, 0, 1, _) => VoiceButton::Mute,
-        (SOUND, 1, 0, true) | (MIXER, 1, 0, _) | (PERFORM, 0, 0, false) => VoiceButton::Trig,
-        (SOUND, 1, 1, true) | (MIXER, 0, 1, false) | (MOD, 0, 1, true) | (PERFORM, 0, 0, true) => VoiceButton::Solo,
+        (SOUND, 1, 1, false)
+        | (ENGINE, 1, 1, false)
+        | (MIXER, 0, 0, false)
+        | (MOD, 0, 1, false)
+        | (PERFORM, 0, 1, _) => VoiceButton::Mute,
+        (SOUND, 1, 0, true) | (ENGINE, 1, 0, _) | (MIXER, 1, 0, _) | (PERFORM, 0, 0, false) => VoiceButton::Trig,
+        (SOUND, 1, 1, true)
+        | (ENGINE, 1, 1, true)
+        | (MIXER, 0, 1, false)
+        | (MOD, 0, 1, true)
+        | (PERFORM, 0, 0, true) => VoiceButton::Solo,
         (MIXER, 0, 0, true) => VoiceButton::MuteAll,
         (MIXER, 0, 1, true) => VoiceButton::SoloClear,
         _ => return None,
@@ -236,7 +277,7 @@ pub fn target(page: usize, id: ControlId, shift: bool) -> Option<Target> {
         let (voice, side) = voice_side(col)?;
         return (side == 0 && shift).then(|| Target::Step(param_id("filter", voice), 1));
     }
-    let encoders = ENCODERS.get(page)?;
+    let encoders = voice_encoders(page)?;
     match id {
         ControlId::Encoder { row, col } => {
             let (voice, side) = voice_side(col)?;
@@ -248,7 +289,7 @@ pub fn target(page: usize, id: ControlId, shift: bool) -> Option<Target> {
         }
         ControlId::Fader(col) => {
             let (voice, side) = voice_side(col)?;
-            Some(Target::Knob(param_id(FADERS[page][side], voice)))
+            Some(Target::Knob(param_id(voice_faders(page)[side], voice)))
         }
         ControlId::Button { row: 1, col } if page == MOD => {
             let (id, dir) = match col {
@@ -260,11 +301,12 @@ pub fn target(page: usize, id: ControlId, shift: bool) -> Option<Target> {
             Some(Target::Step(id.to_owned(), dir))
         }
         ControlId::Button { row: 0, .. } if page == MOD => None,
-        ControlId::Button { row: 0, col } if page == SOUND => {
+        ControlId::Button { row: 0, col } if page == SOUND || page == ENGINE => {
             let (voice, side) = voice_side(col)?;
             let base = if side == 0 { "algo" } else { "mode" };
             Some(Target::Step(param_id(base, voice), if shift { -1 } else { 1 }))
         }
+        ControlId::Button { row: 1, .. } if page == ENGINE => None,
         ControlId::Button { row: 1, col } => {
             let (voice, side) = voice_side(col)?;
             let filter_side = if page == SOUND { 0 } else { 1 };
@@ -284,11 +326,17 @@ pub fn label(param: &str) -> &'static str {
         "p2" => "PARAM 2",
         "drive" => "DRIVE",
         "send" => "FX SEND",
-        "cut" => "VCF CUT",
-        "level" => "LEVEL",
+        "cut" => "CUTOFF",
+        "level" => "VOLUME",
         "algo" => "ALGO",
         "mode" => "MODE",
         "filter" => "VCF",
+        "e" => "PARAM E",
+        "f" => "PARAM F",
+        "g" => "PARAM G",
+        "h" => "PARAM H",
+        "crush" => "CRUSH",
+        "ring" => "RING",
         "lfo_rate" => "LFO RATE",
         "lfo_level" => "MOD LEVEL",
         "lfo_on" => "LFO",
@@ -325,6 +373,27 @@ pub fn step(value: f64, steps: usize, dir: i32) -> f64 {
     let current = (value.clamp(0.0, 1.0) * (positions - 1) as f64).round() as i64;
     let next = (current + i64::from(dir)).rem_euclid(positions);
     next as f64 / (positions - 1) as f64
+}
+
+/// ALGO and MODE positions the Hub steps through: PRK-4's 4th position repeats the 3rd (E3).
+pub const ENGINE_POSITIONS: usize = 3;
+
+/// [`step`] for `param`, but ALGO/MODE wrap within their first [`ENGINE_POSITIONS`] positions.
+pub fn step_param(param: &str, value: f64, steps: usize, dir: i32) -> f64 {
+    let base = param.rsplit_once('_').map_or(param, |(base, _)| base);
+    if !matches!(base, "algo" | "mode") || steps < ENGINE_POSITIONS {
+        return step(value, steps, dir);
+    }
+    let positions = i32::try_from(ENGINE_POSITIONS).unwrap_or(3);
+    let current = i32::try_from(position(value, steps)).unwrap_or(0).min(positions - 1);
+    f64::from((current + dir).rem_euclid(positions)) / steps as f64
+}
+
+/// Position (0-based) of a stepped value with `steps` steps.
+pub fn position(value: f64, steps: usize) -> usize {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let p = (value.clamp(0.0, 1.0) * steps as f64).round() as usize;
+    p
 }
 
 /// Fader soft takeover: a fader only drives its parameter once it reached (or crossed) the

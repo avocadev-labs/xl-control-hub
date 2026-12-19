@@ -12,8 +12,18 @@ pub const LOOP_PERIOD: Duration = Duration::from_millis(5);
 /// Minimum gap between OLED frames: the device acknowledges about 15 frames per second.
 pub const OLED_FRAME_INTERVAL: Duration = Duration::from_millis(66);
 
+/// OLED bitmap graphics (bars, icons, grids; H17). `false` = the text-only pictures.
+pub const OLED_GRAPHICS: bool = true;
+
+/// Frames in a row whose acknowledgement never came before the OLED falls back to text only
+/// (the device refuses our bitmaps or does not ack-pace); a reconnect tries graphics again.
+pub const OLED_TEXT_FALLBACK_LOST: u32 = 3;
+
 /// How long the OLED shows a touched or moved parameter.
 pub const OLED_OVERLAY_HOLD: Duration = Duration::from_millis(1500);
+
+/// A touched control with no touch or move for this long is treated as released (lost touch-off).
+pub const TOUCH_STALE: Duration = Duration::from_secs(10);
 
 /// How long the OLED shows the page name after page entry.
 pub const PAGE_BANNER_HOLD: Duration = Duration::from_millis(1000);
@@ -37,6 +47,12 @@ pub const PRK4_PENDING_SET: Duration = Duration::from_millis(200);
 /// How long a MUTE/SOLO or route request waits for PRK-4's `mutes`/`routes` echo before reverting. Longer than
 /// `PRK4_PENDING_SET`: a late but valid echo must not revert the LED and end solo.
 pub const PRK4_MUTE_PENDING: Duration = Duration::from_secs(1);
+
+/// How long after expiry an unconfirmed PERFORM offset send still counts as ours when PRK-4 finally
+/// reports it (issue #13), and how many such sends each cell remembers.
+pub const PRK4_LATE_REPORT: Duration = Duration::from_secs(5);
+/// See `PRK4_LATE_REPORT`.
+pub const LATE_SENDS: usize = 4;
 
 /// AVOCADO DRUMS link address (its `LinkServer` listens on localhost, `avocado_link::DEFAULT_PORT`).
 pub const DRUMS_ADDRESS: &str = "127.0.0.1:47620";
@@ -83,3 +99,6 @@ pub const SNAPSHOT_PERIOD: Duration = Duration::from_millis(66);
 
 /// Status and error lines a snapshot keeps for the diagnostics panel.
 pub const SNAPSHOT_LOG_LINES: usize = 30;
+
+/// LED brightness of a knob at value 0; full value lights it fully (issue #8 named it).
+pub const KNOB_LED_FLOOR: f64 = 0.15;

@@ -45,7 +45,7 @@ pub enum Outcome {
     /// Settings were written to this file.
     Exported(PathBuf),
     /// A valid import file, not applied yet.
-    Import { path: PathBuf, settings: Settings },
+    Import { path: PathBuf, settings: Box<Settings> },
     /// Writing the export file failed.
     ExportFailed(String),
     /// Reading or validating the import file failed.
@@ -135,7 +135,7 @@ impl<F: FnOnce(Outcome)> Drop for Finish<F> {
 
 fn read(path: &Path) -> Outcome {
     match settings::read_file(path) {
-        Ok(settings) => Outcome::Import { path: path.to_owned(), settings },
+        Ok(settings) => Outcome::Import { path: path.to_owned(), settings: Box::new(settings) },
         Err(e) => Outcome::ImportFailed(format!("import refused: {e}")),
     }
 }

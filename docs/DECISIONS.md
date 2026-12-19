@@ -102,3 +102,196 @@
     DECISIONS §32), and the result returns through the event loop proxy. A valid import is shown as
     a change list and applied only after Apply (`importApply` with `confirm:true`, accepted only
     while the Rust-side `ImportGate` holds a validated import); errors show in the panel and log.
+
+12. **SOUND layout + voice colours from brief v2 (2026-12-16, H11).** Approved brief v2
+    (https://claude.ai/artifact/JwmGi26C5w1snY6oqi9Sgc) supersedes the H3 SOUND layout and the first
+    voice colours. Per voice: TUNE | DECAY, P1 | P2, CUTOFF | DRIVE; left fader VOLUME (`level`),
+    right fader FX SEND (`send`): volume on the left of every voice was asked for explicitly. Buttons
+    unchanged (ALGO/MODE top, VCF/MUTE bottom, SHIFT ◂ALGO ◂MODE TRIG SOLO). Page names and order stay
+    SOUND, MIXER, MOD, SEQ, PERFORM, MASTER FX (the brief's rename/reorder was withdrawn). The four
+    voice FX sends also sit on MASTER FX encoder row 3 cols 1-4 (row 3 was fully dark, so no existing
+    control moved). Colours V1 red, V2 orange, V3 purple, V4 cyan, fully saturated because the XL 3
+    takes 7-bit RGB per LED and dims by scaling; the window gets them from `VOICE_COLOURS` via the
+    mapping JSON (`voices`), not a JS copy. Labels: `cut` = CUTOFF, `level` = VOLUME.
+
+13. **OLED home shows only what the Hub knows (2026-12-16, H12).** The approved mock-up's home screen
+    has BPM and KIT, but the link carries neither (and `preset` events carry no name), so the info
+    line is the link/mute state instead; BPM came with H18b (#21), KIT has no source. The screen is a pure `Screen` value
+    (`prk4/screen.rs`) so tests check its text; touch info holds while touched, 1.5 s after release.
+
+14. **MOD hold gesture uses only the existing link `route` (2026-12-16, H13).** Solo/Arm held on any
+    page picks a voice's LFO destination by touching one of its encoders; PRK-4 keeps one route per
+    voice (`dest` from its eight `VOICE_PARAMS`, depth index 0..7 = 0.1..0.8), so the OLED shows depth
+    as 10%..80% and no new params or ranges were added. Replacing another destination needs a turn
+    after the `REPLACE …?` warning, and keeps the depth. While held, every encoder input is consumed
+    so nothing is edited by accident; SHIFT + Solo/Arm is reserved for ASSIGN (H15).
+
+15. **ENGINE page and locks from SOUND/ENGINE (2026-12-17, E3).** ENGINE is page 2 of 7 as in the
+    approved mock-up; page constants moved (MIXER 2 ... MASTER FX 6). Names come only from PRK-4's
+    `labels` event (no Hub copy of the Sidecar table); before it arrives the generic names show, so an
+    older PRK-4 still works. The Hub steps ALGO/MODE through positions 0..2 because PRK-4's 4th repeats
+    the 3rd; PRK-4's params keep their 4 positions so automation and presets are unchanged. Held SEQ
+    steps are the lock target on SOUND and ENGINE (only for the SEQ voice; other voices edit their base),
+    kept across SEQ/SOUND/ENGINE and dropped on other pages so a stray hold never locks from MIXER.
+    Step locks share one index space (`seq::LOCK_PARAMS`: 8 knobs, 6 engine, ALGO, MODE). While a step
+    is held, the held voice's encoders whose param any held step locks are white (after MOD-hold LEDs;
+    CONTROL ALL is off while a step is held), and faders use the normal soft takeover against the
+    first held step's lock (else the base value) before writing a lock; any change of the held set,
+    including the hold ending, resets every fader's pickup (issues #9, #10).
+
+16. **CONTROL ALL on Mute/Select, Hub only (2026-12-17, H14).** Mute/Select (`Nav::FunctionB`, unused
+    before) held, or latched by a double-tap within 350 ms (tap again unlatches), makes a voice
+    encoder or caught voice fader on SOUND, ENGINE, MIXER or MOD apply the same change to that param
+    on all four voices with plain `set`s; no new link request or param. No drift: per param the
+    Hub keeps each voice's start value and one summed change, and sends clamp(start + change), so
+    values pinned at 0 or 1 regain their spacing. The summed change stays within
+    [-max(start), 1 - min(start)] (no dead zone); a fader that catches a pinned voice rebases that
+    voice's shadow onto its clamped value (the catch moves nobody), then moves all by the same delta.
+    A voice that lights up mid-gesture joins at its current value. A value changed outside the Hub mid-gesture (PRK-4 mouse, automation) rebases that
+    param's shadows on the current values, so nothing jumps. SHIFT + Mute/Select sets the gesture's
+    first values back. A preset load or reconnect clears everything (and unlatches).
+    Off on SEQ, PERFORM and MASTER FX (OLED `VOICE PAGES ONLY`; a press there while latched
+    unlatches: `CONTROL ALL OFF`), while a step is held (locks win),
+    under the MOD hold (Solo/Arm wins), and for discrete params (ALGO/MODE). Voices whose ENGINE
+    control is dark in PRK-4's `labels` are skipped. OLED: `ALL VOICES` / name / `+24%`.
+
+17. **PERFORM macros sum in the Hub (2026-12-17, H15).** PRK-4's link has one absolute `offset` per
+    (voice, param) and no multi-destination request, so the Hub keeps manual offsets and macro fader
+    positions apart and sends clamp(manual + Σ position × depth) for each cell that changed; PRK-4
+    adds it as a temporary offset (never a stored sound value), so a macro back at the bottom gives
+    the original sound. The manual part changes only by our own input (manual ± delta). Offsets set
+    outside the Hub (PRK-4's PERFORM panel, another source) are a separate base: an outside change
+    sets base = shown − our last-sent part, and we send clamp(base + manual + macros). A preset
+    change, leaving the profile and quitting the Hub (leave runs before shutdown, and its
+    requests are flushed while the link is up) put macros and manual back to neutral by sending each
+    cell we moved back to its base with a per-cell `offset`; never a global `offset_reset`, which
+    would wipe the panel's offsets (review P1/P2). Faders catch again. A reconnect only clears macro,
+    manual, ours and base state and resets the takeover, sending nothing (the old base is stale for the next PRK-4). A settings import reloading
+    the bank cancels an ASSIGN in progress (unsaved) and resends the totals at the current macro
+    positions. Faders 1-7 are M1-M7,
+    the old TUNE/DECAY offsets moved to SHIFT + fader. Assignments (max 4 per macro, params from
+    `DESTS` only) live in `prk4_macros.json` and the settings export (optional key `prk4_macros`,
+    schema stays 1; an import writes both files to tmp first and renames only if all writes worked, then
+    the running profile reloads the bank); never in PRK-4 presets. M5's BBD
+    part came with H18b (#21).
+    Report ordering (#11, PRK-4 origin/main `crates/prk4-plugin/src/link/server.rs`): one thread
+    loops `read_requests` then `echo_changes`; `handle` applies an `offset` to shared state before
+    returning `ok`, and `offsets` is sent after it on the same stream. So a report includes every
+    request whose `ok` came before it, but sends still unread in the socket are missing from it.
+    The Hub copes per cell: `OffsetState` (`prk4/offsets.rs`) keeps a sent cell pending and shows
+    our value, ignoring differing (stale) reports until one matches or `PRK4_MUTE_PENDING` passes,
+    so `offsets_moved` does not fold a pending send into `base` while PRK-4 replies within that
+    1 s timeout. On a slower link an expired send is remembered per cell (last `LATE_SENDS`, for
+    `PRK4_LATE_REPORT`, cleared on reconnect, preset and leave): a later report matching one is our
+    send confirmed late, so `ours` and manual follow it and `base` stays; a report matching nothing
+    is still an outside change (#13, voice and global rows alike) (a match drops that send and older ones, keeping newer sends).
+    Built-in ambiguity: an outside change within `PRK4_LATE_REPORT` that exactly equals a remembered
+    send is read as ours; the `LATE_SENDS` cap and the 5 s window limit how often that can happen. Pinned by
+    `report_before_our_latest_send_keeps_neutral_exact`,
+    `late_report_after_expiry_keeps_neutral_exact` and `outside_change_after_expiry_stays_outside`
+    (tests/prk4_macros.rs).
+18. **SCENE MORPH is one more summed part (2026-12-17, H15b).** A scene is our part of the offsets
+    (manual + macros + morph as sent, clamped per cell, `DESTS` only, so ALGO and MODE are never in it) at
+    the time Play is pressed: fader 8 below half stores A, from half up B. Fader 8 adds
+    f × (B − A) to the same per-cell sum as the macros, and only when both scenes exist, so an
+    empty scene or fader 8 at the bottom changes nothing. Anchoring: a scene is our part of what
+    PRK-4 actually gets (sent total minus the outside base, so saturation never stores a value
+    nobody hears). When the capture leaves both scenes set, the manual part (kept unclamped in
+    i32; only the sent total is clamped) is set to that heard part minus the macros and the new
+    morph part, so the sound does not move and, with the macros where they were, the bottom of
+    fader 8 is A and the top is B exactly. `f` is a straight line 0..1, except after a capture
+    between the ends at position p: then the morph bends through it (B captured at p: A..B over
+    0..p, then B up to the top; A captured at p: A up to p, then A..B), because a straight line
+    through the captured sound at p cannot also hit both ends. The bend is temporary and dropped
+    when fader 8 reaches either end (where both shapes agree, so nothing jumps), on SHIFT + Play,
+    neutral, SHIFT RESET, reconnect and import. Moving a macro or the manual offsets after a
+    capture shifts the whole morph by that amount (summed parts). Audible effects:
+    SHIFT + Play with fader 8 up drops the morph part at once, so each cell jumps from its morph
+    value back to manual + macros (with fader 8 at the top that is from B to A, the manual part
+    staying); a settings import that replaces the scenes while fader 8 is up re-sends the totals at
+    once, so the sound jumps to the new A..B line at the current fader position (or to manual +
+    macros if the import has fewer than two scenes). Neither is smoothed: both are explicit actions.
+    Neutral (preset, leave, quit), SHIFT RESET and reconnect reset the fader position like the
+    macros; the scenes themselves are settings: saved with the bank in `prk4_macros.json` and the
+    export as `scenes` (`[A, B]`, each null or 4 × 8 units), with bank `version` 2; files without
+    them load with no scenes.
+
+19. **SEQ step gestures from what the Hub knows (2026-12-17, H16).** Copy, paste, lock clear and undo
+    are built in the Hub from the `pattern` echo and sent as ordinary link `step` requests: one
+    request for the trig fields, then one per lock (a request carries one lock). The echo carries every
+    field a request can write, so a copy is exact, except `swl.vcf`: the link cannot lock VCF. A step
+    with a VCF lock is therefore never copied (`VCF: NO COPY`); clearing or pasting over one resets it
+    with `on:false` first and rebuilds it, and an undo of that cannot bring the VCF lock back
+    (`UNDO (VCF LOST)`). The PRK-4 panel can set a VCF lock on a held step whose trig is off
+    (`ui/panel.html` `swLock` leaves `on` alone; the link's `apply_step` keeps locks on an off step),
+    so the `on:false` reset is sent for a fixed step whether or not its trig is on (#12). Undo is one
+    snapshot of the voice's 16 steps taken before each paste or clear.
+    Page ▲ reaches the profile only while SEQ steps are held (`Profile::claims_page_button`); a
+    gesture marks the hold used, so releasing the steps never toggles a trig. SHIFT + RECORD is undo
+    and no longer arms RECORD.
+20. **OLED graphics with a text fallback (2026-12-17, H17).** Bars, icons, page squares, the voice
+    strip, the step grid and the logo are drawn by `prk4/gfx.rs` into the same 1-bit bitmap; the
+    renderer still sends a frame only when the pixels changed and the last one was acknowledged, on
+    the control loop (input is handled first; nothing waits on a frame). The LCXL3 has no "refused"
+    reply, so a lost acknowledgement is the signal: `OLED_TEXT_FALLBACK_LOST` (3) in a row switches
+    to the H12 text pictures until the next connect; `OLED_GRAPHICS = false` forces text only.
+    `Screen::draw(.., graphics)` keeps both pictures in one place.
+    The fallback starts after 3 ack timeouts in a row (about 0.9 s with no ack); any ack, including a
+    late one, resets the counter. A device stall of about 1 s (USB hiccup, mode switch) therefore
+    drops the display to text until the next connect.
+21. **PRK-4 status, transport and global offsets (2026-12-17, H18b).** The home line shows tempo and
+    a play marker from PRK-4's `status` (PRK-4 §51); no kit, PRK-4 sends none. Transport lives on the
+    Play nav button outside PERFORM (PERFORM keeps Play = scene store): Play toggles from the last
+    reported `playing`, SHIFT + Play taps; a `host transport` error shows `HOST TRANSPORT`. The global
+    BBD/master offsets are a fifth offset row (`perform::GLOBAL`, `GLOBAL_PARAMS` order) that runs
+    through the same accounting as the voices (`base`/`ours`/`manual`, pending echoes, neutral
+    restores per cell, reconnect forgets and sends nothing; SHIFT RESET clears it like PRK-4's
+    voice-less reset, a voice RESET leaves it). Scenes stay voice-only. A macro destination without
+    `voice` in `prk4_macros.json` is global; older files (all with `voice`) load unchanged. M5 DELAY
+    THROW now defaults to V1/V3 send + BBD feedback + master send. ASSIGN still picks destinations
+    by touching voice knobs only, so a global destination comes from the defaults or a settings file.
+22. **MIXER faders match SOUND (2026-12-17).** Left fader = VOLUME (`level`), right = FX SEND (`send`) on every voice, so the hands never learn two layouts; only ENGINE differs (CRUSH/RING).
+23. **Link fixes #1-#3 (2026-12-18).** A picked PRK-4 instance whose socket refuses a reconnect while its pid still runs (plugin crashed in a live DAW) is dropped from the list; the file stays (stale rule) and is re-probed as new each scan. A PRK-4 `preset` event drops sets queued in the bridge before it. The link thread sends `Connected` right after a Pick, before later commands' replies in the same batch.
+    The `preset` clear also drops a knob move made between PRK-4 loading the preset and the Hub
+    applying it; acceptable, since that move was computed from the old preset.
+    A very busy plugin with a full listen backlog can refuse a reconnect and be dropped briefly;
+    the next scan lists it again.
+24. **Feel fixes #4-#6 (2026-12-18).** Pending link state (routes, mutes, SEQ rows) keeps every value sent while a voice is pending; a PRK-4 echo of any of them is ours, so fast DEST turns and fast RECORD pad hits no longer flicker or revert (and a pad can't overwrite an accent from a reverted row). Any value we never sent is still an outside change. DEST/DEPTH encoders move by the full delta (one step per detent; the MOD hold keeps one step per event). SEQ "used" is tracked per hold: a gesture (turn, copy/paste, clear, undo, page change) marks only the steps held at that moment, and those never toggle on release (H16 rule kept); a step pressed after the gesture starts a fresh hold and toggles on a plain tap, like PRK-4's panel.
+25. **Kit on the home line, LAUNCHCONTROL DRUMS label (2026-12-18).** PRK-4's `status.kit` (its DECISIONS §52) completes the approved `138 BPM | KIT 01` line: `KIT nn` for a panel slot, else the name upper-cased and cut, `*` when modified, nothing when null or absent (older PRK-4). The line is capped at 21 characters (one scale-1 OLED line); on overflow the name is cut and the play marker stays, since play state matters more live than a name's tail (3-digit tempo: 8 name characters). The instrument is now called LAUNCHCONTROL DRUMS in every user-visible string (picker, profile name, status lines, window); ids, `--pick drums`, lock files, ports and settings keys keep their old names so stored settings still load.
+26. **PRK-4 always in the menu (2026-12-18).** The menu bar's Instrument list always shows "PRK-4" for
+    the standalone app. The standalone is recognised by the pid in its link key: `ps -o comm=` gives the
+    executable, and its outermost `.app` must be `PRK-4.app` (no `unsafe` libc call, and the workspace
+    forbids `unsafe`). If none is linked, the entry launches PRK-4 with `open -b com.avocado.prk4`, polls
+    the link list every 200 ms for up to 10 s, brings the app to the front and picks it; if it never links,
+    a status line says so and the choice stays. Picking any linked instance also runs `open <bundle>` for
+    the app of its pid, which activates the standalone or a plugin's host DAW. Lookups, launches and
+    activations run on short-lived worker threads (`crates/app/src/prk4_app.rs`), never on the main
+    or session thread. Until a pid's lookup returns (milliseconds), it counts as a plugin instance.
+27. **Instrument app registry (2026-12-18).** #26 generalised: instrument apps declare themselves with an
+    `AvocadoHubInstrument` dict (`name`, `link`) in their Info.plist, and the Hub lists every such app
+    in `/Applications` and `~/Applications` with the same launch, activate and pick behaviour as #26
+    (`crates/app/src/registry.rs` for discovery, `instrument_app.rs` for the worker). A marker in the
+    plist, not a list in the Hub, so a new app needs no Hub release. Scans run on a worker; the main
+    thread only compares the folders' mtimes every 5 s. The built-in PRK-4 entry stays as a fallback
+    until a PRK-4 with the marker is found. Only `link = prk4-socket` exists; others are skipped.
+    Keys and rules: `docs/INSTRUMENT_APPS.md`.
+28. **DFAM Companion profile (H19b, 2026-12-19).** DFAM Companion speaks link v1 (its `h19a-hub-link`,
+    hello `plugin` "DFAM COMPANION"); the link client accepts both plugin names and `Instance.plugin`
+    keeps it. Link keys stay one namespace (`Target::Prk4(key)` = any linked instance, so `choice.json`
+    and `--pick prk4:<key>` work for DFAM too); `choice::for_instances` turns the route of a DFAM key
+    into `Route::Dfam`, runner profile index 3 (`crates/hub/src/dfam/`). Each profile has its own
+    `LinkBridge`; frames go to the picked instance's one, a new connection resets both.
+    Pages exactly as the approved mock-up (layout in `dfam/mapping.rs`, chart in MIDI_CHART). The
+    Companion's link has no transport, trigger/advance, audition/jump or PITCH ROW/scale requests yet,
+    so Play, TRIGGER, ADVANCE say so on the OLED, PITCH ROW and SCALE are dark, a step tap only shows
+    the step; Solo/Arm (MOD) and Rec stay dark. EXTERNAL (`status.hand_set`): every control but TEMPO
+    shows `EXT: SET BY HAND` and its LED is dimmed; sets still go out, because the mock-up has the Hub
+    edit the Companion's patch sheet (the hardware's knobs are set by hand from it). Switch `steps` from
+    the Companion = choice count (positions), unlike PRK-4's nih-plug step count.
+29. **Registry scans subfolders, matches by path (2026-12-19, closes #14).** Marked apps are found in
+    plain subfolders of `/Applications` and `~/Applications` down to 3 levels, since DFAM Companion installs
+    to `Avocado/Hardware Companions/`. Never inside a `.app`; hidden entries are skipped (installer temp
+    copies). The rescan trigger compares the mtime of every scanned folder, not just the roots (a cheap
+    `read_dir` walk every 5 s). `InstrumentApp::matches` compares the full bundle path, so same-named
+    apps in two places are not mixed up; a renamed copy at another path is no longer taken for the app.
+    Marked apps outside these trees are still ignored (documented limit).

@@ -26,12 +26,16 @@ pub trait Profile {
     fn owns_page_buttons(&self) -> bool {
         false
     }
+    /// True if this Page ◂ ▸ `event` goes to the profile instead of changing page (a gesture).
+    fn claims_page_button(&self, _event: &InputEvent) -> bool {
+        false
+    }
     /// Called once per control-loop step before LEDs and OLED are rendered.
     fn tick(&mut self, _now: Instant) {}
     /// Handles one control event on `page` (Page ◂ ▸ only if [`Self::owns_page_buttons`]).
     fn handle(&mut self, page: usize, event: &InputEvent) -> Vec<Action>;
     /// Wanted LED colours on `page`; controls not listed are off.
     fn leds(&self, page: usize) -> Vec<(ControlId, Rgb)>;
-    /// Draws the OLED image for `page` into a cleared bitmap.
-    fn draw(&self, page: usize, bitmap: &mut Bitmap);
+    /// Draws the OLED image for `page` into a cleared bitmap; `graphics` false = text only (H17).
+    fn draw(&self, page: usize, bitmap: &mut Bitmap, graphics: bool);
 }

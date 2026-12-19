@@ -8,9 +8,11 @@ use std::time::Instant;
 use avocado_hal::{ControlId, InputEvent};
 use serde_json::json;
 use xl_control_hub::Profile;
+use xl_control_hub::config::OLED_OVERLAY_HOLD;
 use xl_control_hub::prk4::mapping::{
     MASTER, MASTER_COLOUR, MasterButton, PAGES, Target, is_global, label, master_button, target,
 };
+use xl_control_hub::prk4::screen::Screen;
 use xl_control_hub::prk4::{LinkBridge, Prk4Profile, SharedBridge};
 
 fn enc(row: u8, col: u8) -> ControlId {
@@ -66,7 +68,10 @@ fn master_page_maps_the_approved_layout() {
     assert_eq!(target(MASTER, enc(1, 0), false), knob("master_amount"));
     assert_eq!(target(MASTER, enc(1, 1), false), knob("master_volume"));
     assert!((2..8).all(|col| target(MASTER, enc(1, col), false).is_none()));
-    assert!((0..8).all(|col| target(MASTER, enc(2, col), false).is_none()));
+    for col in 0..4u8 {
+        assert_eq!(target(MASTER, enc(2, col), false), knob(&format!("send_{}", col + 1)), "voice FX send");
+    }
+    assert!((4..8).all(|col| target(MASTER, enc(2, col), false).is_none()));
     let faders = [
         knob("bbd_time"),
         knob("bbd_feedback"),
@@ -169,4 +174,23 @@ fn mute_all_and_unmute_send_mutes_once_known() {
     profile.handle(MASTER, &InputEvent::Pressed(btn(1, 1)));
     let unmuted: Vec<_> = (1..=4).map(|v| json!({"type": "mute", "voice": v, "on": false})).collect();
     assert_eq!(bridge.borrow_mut().take_requests(), unmuted);
+}
+
+/// Issue #8: MUTE all / Unmute all with nothing to change shows no ALL MUTE overlay.
+#[test]
+fn mute_all_without_change_shows_no_overlay() {
+    let (mut profile, bridge, now) = profile();
+    bridge.borrow_mut().push(json!({"type": "mutes", "on": [false, false, false, false]}));
+    profile.tick(now);
+    profile.handle(MASTER, &InputEvent::Pressed(btn(1, 1)));
+    assert!(bridge.borrow_mut().take_requests().is_empty());
+    assert!(!matches!(profile.screen(MASTER), Screen::Message(_)), "Unmute all with none muted: no overlay");
+    profile.handle(MASTER, &InputEvent::Pressed(btn(1, 0)));
+    assert_eq!(profile.screen(MASTER), Screen::Message("ALL MUTE ON".into()));
+    bridge.borrow_mut().take_requests();
+    bridge.borrow_mut().push(json!({"type": "mutes", "on": [true, true, true, true]}));
+    profile.tick(now + OLED_OVERLAY_HOLD);
+    profile.handle(MASTER, &InputEvent::Pressed(btn(1, 0)));
+    assert!(bridge.borrow_mut().take_requests().is_empty());
+    assert!(!matches!(profile.screen(MASTER), Screen::Message(_)), "already all muted: no overlay");
 }

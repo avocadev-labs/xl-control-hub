@@ -86,7 +86,7 @@ impl DrumsLink {
         }
         let bytes = encode_instrument(&ToInstrument::Input(event));
         if self.outgoing.len() + bytes.len() > DRUMS_SEND_BUFFER {
-            return self.drop_link("AVOCADO DRUMS is not reading");
+            return self.drop_link("LAUNCHCONTROL DRUMS is not reading");
         }
         self.outgoing.extend_from_slice(&bytes);
         self.flush();
@@ -97,7 +97,7 @@ impl DrumsLink {
         while !self.outgoing.is_empty() {
             let Some(stream) = self.stream.as_mut() else { return };
             match stream.write(&self.outgoing) {
-                Ok(0) => return self.drop_link("AVOCADO DRUMS closed the link"),
+                Ok(0) => return self.drop_link("LAUNCHCONTROL DRUMS closed the link"),
                 Ok(n) => {
                     self.outgoing.drain(..n);
                 }
@@ -126,7 +126,7 @@ impl DrumsLink {
         loop {
             let Some(stream) = self.stream.as_mut() else { return };
             match stream.read(&mut buffer) {
-                Ok(0) => return self.drop_link("AVOCADO DRUMS closed the link"),
+                Ok(0) => return self.drop_link("LAUNCHCONTROL DRUMS closed the link"),
                 Ok(n) => self.decoder.push(&buffer[..n]),
                 Err(e) if e.kind() == ErrorKind::WouldBlock => return,
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
@@ -140,14 +140,14 @@ impl DrumsLink {
             ToEditor::Hello { version } if version == PROTOCOL_VERSION => {
                 self.ready = true;
                 self.reported_mismatch = None;
-                self.status.push(format!("AVOCADO DRUMS linked ({})", self.address));
+                self.status.push(format!("LAUNCHCONTROL DRUMS linked ({})", self.address));
             }
             ToEditor::Hello { version } => {
                 // One clear line per mismatched version; the retries every second stay quiet.
                 if self.reported_mismatch != Some(version) {
                     self.reported_mismatch = Some(version);
                     self.status.push(format!(
-                        "AVOCADO DRUMS speaks link protocol {version}, the hub {PROTOCOL_VERSION}: update the older app; retrying quietly"
+                        "LAUNCHCONTROL DRUMS speaks link protocol {version}, the hub {PROTOCOL_VERSION}: update the older app; retrying quietly"
                     ));
                 }
                 self.drop_link("protocol mismatch");
@@ -160,7 +160,7 @@ impl DrumsLink {
 
     fn drop_link(&mut self, reason: &str) {
         if self.stream.take().is_some() && self.ready {
-            self.status.push(format!("AVOCADO DRUMS link down ({reason}); retrying"));
+            self.status.push(format!("LAUNCHCONTROL DRUMS link down ({reason}); retrying"));
         }
         // Bytes read before the close belong to the dead connection.
         self.decoder = Decoder::default();

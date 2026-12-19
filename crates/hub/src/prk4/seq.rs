@@ -30,6 +30,18 @@ pub const DIR_LABELS: [&str; 4] = ["FWD", "BWD", "PP", "RND"];
 /// Highest shuffle level.
 pub const MAX_SHUFFLE: u8 = 15;
 
+/// Lockable params in [`Step::locks`] order: the eight knobs ([`DESTS`]), PRK-4's engine locks
+/// (`ENGINE_LOCKS` order), then the ALGO/MODE switch locks (positions 0..2 stored as numbers).
+pub const LOCK_PARAMS: [&str; 16] =
+    ["tune", "decay", "p1", "p2", "cut", "drive", "send", "level", "e", "f", "g", "h", "crush", "ring", "algo", "mode"];
+/// Index of the first ALGO/MODE switch lock in [`LOCK_PARAMS`].
+pub const SWITCH_LOCKS: usize = 14;
+
+/// Index in [`LOCK_PARAMS`] of `base` (a voice param id without `_n`).
+pub fn lock_index(base: &str) -> Option<usize> {
+    LOCK_PARAMS.iter().position(|p| *p == base)
+}
+
 /// One step.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Step {
@@ -38,13 +50,24 @@ pub struct Step {
     pub prob: f64,
     pub ratchet: u8,
     pub cond: Option<(u8, u8)>,
-    /// Locks in [`DESTS`] order.
-    pub locks: [Option<f64>; 8],
+    /// Locks in [`LOCK_PARAMS`] order.
+    pub locks: [Option<f64>; LOCK_PARAMS.len()],
+    /// PRK-4 reports a lock the link `step` request cannot write (`swl.vcf`): only `on:false`
+    /// clears it, and copying this step could not be exact.
+    pub fixed: bool,
 }
 
 impl Default for Step {
     fn default() -> Self {
-        Self { on: false, accent: false, prob: 1.0, ratchet: 1, cond: None, locks: [None; 8] }
+        Self {
+            on: false,
+            accent: false,
+            prob: 1.0,
+            ratchet: 1,
+            cond: None,
+            locks: [None; LOCK_PARAMS.len()],
+            fixed: false,
+        }
     }
 }
 
@@ -164,6 +187,16 @@ impl Step {
         Self { locks, ..self }
     }
 
+    /// Lock `param` set to `value` (stored as PRK-4 echoes it).
+    #[must_use]
+    pub fn with_lock(self, param: usize, value: f64) -> Self {
+        let mut locks = self.locks;
+        if let Some(slot) = locks.get_mut(param) {
+            *slot = Some(as_stored(value));
+        }
+        Self { locks, ..self }
+    }
+
     /// Lock `param` removed.
     #[must_use]
     pub fn without_lock(self, param: usize) -> Self {
@@ -182,6 +215,45 @@ impl Step {
             StepOption::Ratchet => format!("RATCHET {}", self.ratchet),
             StepOption::Odds => self.cond.map_or_else(|| "ODDS OFF".to_owned(), |(a, b)| format!("ODDS {a}:{b}")),
         }
+    }
+
+    /// All locks removed, the trig and its options kept.
+    #[must_use]
+    pub fn without_locks(self) -> Self {
+        Self { locks: [None; LOCK_PARAMS.len()], fixed: false, ..self }
+    }
+
+    /// Whether the step has any lock.
+    pub fn has_locks(self) -> bool {
+        self.fixed || self.locks.iter().any(Option::is_some)
+    }
+
+    /// The link `step` requests turning `old` into `self`: one per lock (a request carries one),
+    /// after the trig fields. A step with an unwritable lock ([`Self::fixed`]) is reset with
+    /// `on:false` first, so the result is exact.
+    pub fn requests(self, old: Self, voice: usize, step: usize) -> Vec<Value> {
+        let mut out = Vec::new();
+        let mut cur = old;
+        // The PRK-4 panel can lock VCF on a held step whose trig is off (panel.html `swLock`), so a
+        // fixed step is reset whether or not its trig is on.
+        if (old.on && !self.on) || (old.fixed && !self.fixed) {
+            out.push(json!({"type": "step", "voice": voice + 1, "step": step + 1, "on": false}));
+            cur = Self::default();
+        }
+        let fields = Self { locks: cur.locks, ..self };
+        if fields != cur {
+            out.push(fields.request(cur, voice, step));
+            cur = fields;
+        }
+        for i in 0..LOCK_PARAMS.len() {
+            if self.locks[i] != cur.locks[i] {
+                let mut next = cur;
+                next.locks[i] = self.locks[i];
+                out.push(next.request(cur, voice, step));
+                cur = next;
+            }
+        }
+        out
     }
 
     /// The link `step` request turning `old` into `self` (only the fields that differ).
@@ -204,8 +276,14 @@ impl Step {
         if self.cond != old.cond && keep {
             req["cond"] = self.cond.map_or(Value::Null, |(a, b)| json!([a, b]));
         }
-        if let Some(i) = (0..DESTS.len()).find(|&i| self.locks[i] != old.locks[i] && keep) {
-            req["lock"] = json!({"param": DESTS[i], "value": self.locks[i]});
+        if let Some(i) = (0..LOCK_PARAMS.len()).find(|&i| self.locks[i] != old.locks[i] && keep) {
+            // ALGO/MODE locks are positions: PRK-4 wants a whole number.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let value = match self.locks[i] {
+                Some(v) if i >= SWITCH_LOCKS => json!(v.round() as u8),
+                v => json!(v),
+            };
+            req["lock"] = json!({"param": LOCK_PARAMS[i], "value": value});
         }
         req
     }
@@ -299,12 +377,15 @@ pub fn parse(frame: &Value) -> Option<(usize, Row)> {
             Value::Null => None,
             c => Some((small(&c[0])?, small(&c[1])?)),
         };
-        let mut locks = [None; 8];
-        if let Some(map) = s["locks"].as_object() {
-            for (i, name) in DESTS.iter().enumerate() {
-                // PRK-4 echoes its f32 as the shortest decimal (0.8): round it like our targets.
-                locks[i] = map.get(*name).and_then(Value::as_f64).map(as_stored);
-            }
+        let mut locks = [None; LOCK_PARAMS.len()];
+        for (i, name) in LOCK_PARAMS.iter().enumerate() {
+            let value = match i {
+                _ if i < DESTS.len() => s["locks"].get(*name),
+                _ if i < SWITCH_LOCKS => s["eng"].get(i - DESTS.len()),
+                _ => s["swl"].get(*name),
+            };
+            // PRK-4 echoes its f32 as the shortest decimal (0.8): round it like our targets.
+            locks[i] = value.and_then(Value::as_f64).map(as_stored);
         }
         *slot = Step {
             on: s["on"].as_bool()?,
@@ -313,6 +394,7 @@ pub fn parse(frame: &Value) -> Option<(usize, Row)> {
             ratchet: small(&s["rat"])?,
             cond,
             locks,
+            fixed: s["swl"].get("vcf").is_some_and(|v| !v.is_null()),
         };
     }
     let row =

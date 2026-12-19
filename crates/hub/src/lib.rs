@@ -4,6 +4,7 @@
 
 pub mod choice;
 pub mod config;
+pub mod dfam;
 pub mod drums;
 pub mod echo;
 pub mod hub;

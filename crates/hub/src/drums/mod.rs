@@ -37,7 +37,7 @@ impl DrumsProfile {
 
 impl Profile for DrumsProfile {
     fn name(&self) -> &str {
-        "AVOCADO DRUMS"
+        "LAUNCHCONTROL DRUMS"
     }
 
     fn pages(&self) -> &[&'static str] {
@@ -71,7 +71,7 @@ impl Profile for DrumsProfile {
         self.led_controls.iter().copied().zip(link.leds().iter().copied()).collect()
     }
 
-    fn draw(&self, _page: usize, bitmap: &mut Bitmap) {
+    fn draw(&self, _page: usize, bitmap: &mut Bitmap, _graphics: bool) {
         let link = self.link.borrow();
         if let Some(frame) = link.frame().filter(|f| f.pixels.len() == bitmap.pixels.len()) {
             bitmap.pixels.copy_from_slice(&frame.pixels);

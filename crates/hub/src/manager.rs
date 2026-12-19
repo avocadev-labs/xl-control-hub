@@ -41,12 +41,29 @@ impl ProfileManager {
         self.profiles[self.active].pages()
     }
 
+    /// Tells the active profile it is being left (Hub quit), so it can undo what it holds on the
+    /// instrument while the link is still up.
+    pub fn leave_active(&mut self) {
+        self.profiles[self.active].leave();
+    }
+
     /// Makes profile `index` active, back on the page it was last on. False if out of range.
     pub fn switch_to(&mut self, index: usize) -> bool {
+        self.switch_to_with(index, |_| {})
+    }
+
+    /// Like [`Self::switch_to`], calling `between` with the old profile's index after it left and
+    /// before the new one enters (the runner flushes what `leave` queued there).
+    /// - `index`: the profile to make active.
+    /// - `between`: runs only when the active profile actually changes.
+    ///
+    /// Returns false if `index` is out of range.
+    pub fn switch_to_with(&mut self, index: usize, between: impl FnOnce(usize)) -> bool {
         let ok = index < self.profiles.len();
         if ok {
             if index != self.active {
                 self.profiles[self.active].leave();
+                between(self.active);
             }
             self.active = index;
             let page = self.page();
@@ -57,7 +74,7 @@ impl ProfileManager {
 
     /// Routes one event: Page ◂ ▸ to the page engine (unless the profile owns them), everything else to the active profile.
     pub fn handle(&mut self, event: &InputEvent) -> Vec<Action> {
-        if self.profiles[self.active].owns_page_buttons() {
+        if self.profiles[self.active].owns_page_buttons() || self.profiles[self.active].claims_page_button(event) {
             let page = self.page();
             return self.profiles[self.active].handle(page, event);
         }
@@ -102,7 +119,7 @@ impl ProfileManager {
     }
 
     /// Draws the active profile's current page.
-    pub fn draw(&self, bitmap: &mut Bitmap) {
-        self.profiles[self.active].draw(self.page(), bitmap);
+    pub fn draw(&self, bitmap: &mut Bitmap, graphics: bool) {
+        self.profiles[self.active].draw(self.page(), bitmap, graphics);
     }
 }

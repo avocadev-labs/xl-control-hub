@@ -59,9 +59,10 @@ fn ipc_rejects_anything_else() {
 fn menu_lists_choices_with_the_current_one_checked() {
     let snapshot = json!({
         "connected": true, "handedBack": null, "profile": "PRK-4", "choice": "drums",
-        "choices": [{"id": "auto", "label": "Automatic"}, {"id": "drums", "label": "AVOCADO DRUMS"}, {"bad": 1}],
+        "choices": [{"id": "auto", "label": "Automatic"}, {"id": "drums", "label": "LAUNCHCONTROL DRUMS"}, {"bad": 1}],
     });
-    let entries = menu::entries(Some(&snapshot), None);
+    let entries =
+        menu::entries(Some(&snapshot), None, &xl_control_hub_app::registry::with_fallback(Vec::new()), &|_| None);
     assert_eq!(entries[0], Entry::Info("Launch Control XL 3: connected · PRK-4".into()));
     let picks: Vec<_> = entries
         .iter()
@@ -70,9 +71,12 @@ fn menu_lists_choices_with_the_current_one_checked() {
             _ => None,
         })
         .collect();
-    assert_eq!(picks, vec![("pick:auto", false), ("pick:drums", true)]);
+    assert_eq!(picks, vec![("pick:auto", false), ("launch:com.avocado.prk4", false), ("pick:drums", true)]);
     assert!(entries.contains(&Entry::Command { id: menu::QUIT, label: "Quit" }));
-    assert_eq!(menu::entries(None, None)[0], Entry::Info("Launch Control XL 3: starting…".into()));
+    assert_eq!(
+        menu::entries(None, None, &xl_control_hub_app::registry::with_fallback(Vec::new()), &|_| None)[0],
+        Entry::Info("Launch Control XL 3: starting…".into())
+    );
     let handed = json!({"connected": false, "handedBack": "ABLETON LIVE", "profile": "Echo"});
     assert_eq!(menu::device_line(Some(&handed)), "Launch Control XL 3: handed back to ABLETON LIVE");
 }
@@ -89,11 +93,12 @@ fn icon_is_the_declared_size() {
 fn mapping_json_has_every_page_with_labels_and_colours() {
     let map = mapping_json();
     let pages = map["pages"].as_array().unwrap();
-    assert_eq!(pages.len(), 6);
+    assert_eq!(pages.len(), 7);
     assert_eq!(pages[0]["name"], "SOUND");
-    assert_eq!(pages[0]["controls"]["e0-0"], json!({"label": "TUNE", "colour": "#ff7a1a"}));
+    assert_eq!(pages[0]["controls"]["e0-0"], json!({"label": "TUNE", "colour": "#ff1818"}));
+    assert_eq!(map["voices"], json!(["#ff1818", "#ff8000", "#a030ff", "#00e0ff"]));
     assert_eq!(pages[0]["shift"]["b0-0"]["label"], "◂ ALGO");
-    assert_eq!(pages[5]["controls"]["f7"]["label"], "VOLUME");
+    assert_eq!(pages[6]["controls"]["f7"]["label"], "VOLUME");
 }
 
 #[test]
@@ -159,7 +164,10 @@ fn a_stopped_session_shows_in_the_menu_and_window() {
     shared.stop("boom");
     assert_eq!(shared.stopped(), Some("boom"));
     assert_eq!(shared.window_json()["stopped"], "boom");
-    assert_eq!(menu::entries(None, shared.stopped())[0], Entry::Info("Hub stopped: boom".into()));
+    assert_eq!(
+        menu::entries(None, shared.stopped(), &xl_control_hub_app::registry::with_fallback(Vec::new()), &|_| None)[0],
+        Entry::Info("Hub stopped: boom".into())
+    );
 }
 
 #[test]
@@ -223,11 +231,11 @@ fn dialog_worker_exports_imports_and_refuses() {
     let dir = std::env::temp_dir().join(format!("xlch-app-dialog-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("s.json");
-    let current = Settings { choice: Some(Target::Drums) };
+    let current = Settings { choice: Some(Target::Drums), macros: None };
     let out = run(Some(path.clone()), |w, tx| w.export(current.clone(), move |o| tx.send(o).unwrap()));
     assert_eq!(out, Outcome::Exported(path.clone()));
     let out = run(Some(path.clone()), |w, tx| w.import(move |o| tx.send(o).unwrap()));
-    assert_eq!(out, Outcome::Import { path: path.clone(), settings: current });
+    assert_eq!(out, Outcome::Import { path: path.clone(), settings: Box::new(current) });
     std::fs::write(&path, "{\"format\":\"x\"}").unwrap();
     let out = run(Some(path), |w, tx| w.import(move |o| tx.send(o).unwrap()));
     assert!(matches!(out, Outcome::ImportFailed(e) if e.starts_with("import refused")));
@@ -238,10 +246,10 @@ fn dialog_worker_exports_imports_and_refuses() {
 fn import_gate_applies_only_a_held_import_once() {
     let mut gate = ImportGate::default();
     assert_eq!(gate.confirm(), None);
-    gate.hold(Settings { choice: None });
-    assert_eq!(gate.confirm(), Some(Settings { choice: None }));
+    gate.hold(Settings { choice: None, macros: None });
+    assert_eq!(gate.confirm(), Some(Settings { choice: None, macros: None }));
     assert_eq!(gate.confirm(), None);
-    gate.hold(Settings { choice: None });
+    gate.hold(Settings { choice: None, macros: None });
     gate.cancel();
     assert_eq!(gate.confirm(), None);
 }
@@ -262,7 +270,7 @@ impl FileDialogs for PanickingDialogs {
 fn dialog_worker_survives_a_panicking_panel() {
     let worker = DialogWorker::new(Arc::new(PanickingDialogs));
     let (tx, rx) = mpsc::channel();
-    assert!(worker.export(Settings { choice: None }, move |o| tx.send(o).unwrap()));
+    assert!(worker.export(Settings { choice: None, macros: None }, move |o| tx.send(o).unwrap()));
     assert!(matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Outcome::ExportFailed(_)));
     let (tx, rx) = mpsc::channel();
     assert!(worker.import(move |o| tx.send(o).unwrap()), "busy flag must be cleared");

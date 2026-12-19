@@ -48,15 +48,44 @@ Run mode: auto
       mappings are compiled in), window Export/Import with preview + Apply, CLI `--export`/`--import`;
       MIDI_CHART completed (DECISIONS #11). All H tasks done.
 
-- [x] H11a. QUASAR-23 profile, design (approved 2026-12-19, `docs/mockups/quasar-profile.html`,
-      https://claude.ai/artifact/TufxeapQg3TqNV8YrDJUPa; menu entry under DFAM COMPANION): a clickable mock-up of the LCXL3 pages (which knobs/faders/buttons
-      drive BD, BASS, SD, HHT, LFO/MOD; OLED and LED colours), approved before any code.
-      Blocked by QUASAR-23 tasks 11, 12 and 12b (engine, standalone app, hub control link).
-- [ ] H11b. QUASAR-23 profile over QUASAR's control link (same pass-through + `hub.lock` pattern as H9):
-      approved pages, mapping read from QUASAR's `q23-params` table (one source of truth, no copied ranges),
-      buttons trigger voices, diff-only LEDs/OLED; tests with a fake link.
-- [ ] H11c. QUASAR-23 in the picker, menu bar window (status, mapping view) and settings import/export;
-      HARDWARE_CHECK.md steps for LCXL3 + QUASAR standalone.
+Brief v2 (approved 2026-12-16): https://claude.ai/artifact/JwmGi26C5w1snY6oqi9Sgc. Page names and
+order stay SOUND, MIXER, MOD, SEQ, PERFORM, MASTER FX.
+
+- [x] H11. SOUND layout + voice colours + MASTER FX voice sends: per voice TUNE | DECAY, P1 | P2,
+      CUTOFF | DRIVE; left fader VOLUME, right fader FX SEND; buttons unchanged; V1 red, V2 orange,
+      V3 purple, V4 cyan; `send_1..4` on MASTER FX encoder row 3 cols 1-4 (DECISIONS #12).
+- [x] H12: OLED home screen + page pop-up + touch info
+- [x] H13: MOD hold gesture on Solo/Arm
+## E1-E3: ENGINE page (approved mock-up 2026-12-17)
+
+- [x] E1 (prk4): E, F, G, H, CRUSH, RING as host params `e_N f_N g_N h_N crush_N ring_N`
+- [x] E2 (prk4): link `labels` event; `step` locks for `algo`/`mode` and the six engine params
+- [x] E3: ENGINE page 2/7 (P1/P2, E..H, CRUSH/RING, ALGO/MODE, TRIG/MUTE), names from `labels`
+      (null = dark), ALGO/MODE within 3 positions, held SEQ steps kept on SOUND/ENGINE and locked
+      from there (SHIFT clears) (DECISIONS #15)
+
+- [x] H14: CONTROL ALL on Mute/Select
+- [x] H15: PERFORM macros M1-M7 with ASSIGN, plus M8 scene A/B morph
+  - [x] H15a: macros M1-M7 + ASSIGN + SHIFT+fader TUNE/DECAY, saved + exported
+  - [x] H15b: M8 scene A/B store (Play) + morph over continuous offsets
+- [x] H16: SEQ step copy/paste/clear/undo gestures
+- [x] H17: OLED bitmap graphics with text fallback
+- [x] H18: PRK-4 link additions (BPM, transport, BBD/master offsets; PRK-4 sends no kit name)
+  - [x] H18a (prk4): `status`, `transport`/`tap`, global offsets (PRK-4 §51)
+  - [x] H18b: home BPM line, Play/SHIFT+Play transport, global macro destinations (DECISIONS #21)
+- [x] H19: DFAM Companion profile
+  - [x] H19a (DfamCompanion `h19a-hub-link`): link v1 server, hello `DFAM COMPANION`
+  - [x] H19b: DFAM profile, PANEL + STEPS pages (DECISIONS #28)
+- [ ] H20: QUASAR-23 profile
+  - [x] H20a. QUASAR-23 profile, design (approved 2026-12-19, `docs/mockups/quasar-profile.html`,
+        https://claude.ai/artifact/TufxeapQg3TqNV8YrDJUPa; menu entry under DFAM COMPANION): a clickable mock-up of the LCXL3 pages (which knobs/faders/buttons
+        drive BD, BASS, SD, HHT, LFO/MOD; OLED and LED colours), approved before any code.
+        Blocked by QUASAR-23 tasks 11, 12 and 12b (engine, standalone app, hub control link).
+  - [ ] H20b. QUASAR-23 profile over QUASAR's control link (link v1 + hello `QUASAR-23`, same pattern as H19 DFAM):
+        approved pages, mapping read from QUASAR's `q23-params` table (one source of truth, no copied ranges),
+        buttons trigger voices, diff-only LEDs/OLED; tests with a fake link.
+  - [ ] H20c. QUASAR-23 in the picker, menu bar window (status, mapping view) and settings import/export;
+        HARDWARE_CHECK.md steps for LCXL3 + QUASAR standalone.
 
 ## Out of scope for now
 Mapping editor GUI beyond JSON + MIDI Learn; Windows.

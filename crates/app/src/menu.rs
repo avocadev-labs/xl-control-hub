@@ -1,7 +1,12 @@
 //! The status item menu as plain data (built from the latest snapshot), so it is tested without
 //! AppKit. `main.rs` turns it into a native menu and rebuilds it only when it changes.
 
+use std::collections::HashSet;
+
 use serde_json::Value;
+
+use crate::instrument_app;
+use crate::registry::InstrumentApp;
 
 /// Menu id of "Open Hub window…".
 pub const OPEN: &str = "open";
@@ -9,6 +14,9 @@ pub const OPEN: &str = "open";
 pub const QUIT: &str = "quit";
 /// Prefix of instrument ids; the rest is a `--pick` argument, validated again on click.
 pub const PICK_PREFIX: &str = "pick:";
+/// Prefix of the always-present entry of an instrument app whose standalone is not linked; the
+/// rest is its bundle id (launch it). Looked up again in the app list on click.
+pub const LAUNCH_PREFIX: &str = "launch:";
 
 /// One menu line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,31 +32,107 @@ pub enum Entry {
 }
 
 /// The menu for `snapshot` (`None` before the session started); `stopped` = why the session ended.
-pub fn entries(snapshot: Option<&Value>, stopped: Option<&str>) -> Vec<Entry> {
+/// `apps` are the always-present instrument apps; `standalone(pid)` gives the bundle id of the app
+/// whose standalone runs as `pid`. A linked standalone is listed under its app's name (once per
+/// app); an app with none linked gets a launch entry instead. Plugin instances stay as they are.
+pub fn entries(
+    snapshot: Option<&Value>,
+    stopped: Option<&str>,
+    apps: &[InstrumentApp],
+    standalone: &dyn Fn(u32) -> Option<String>,
+) -> Vec<Entry> {
     let first = stopped.map_or_else(|| device_line(snapshot), |reason| format!("Hub stopped: {reason}"));
     let mut entries = vec![Entry::Info(first)];
     if let Some(snapshot) = snapshot {
-        let current = snapshot.get("choice").and_then(Value::as_str).unwrap_or("auto");
         entries.push(Entry::Separator);
         entries.push(Entry::Info("Instrument".into()));
-        let choices = snapshot.get("choices").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-        for choice in choices {
-            let (Some(id), Some(label)) =
-                (choice.get("id").and_then(Value::as_str), choice.get("label").and_then(Value::as_str))
-            else {
-                continue;
-            };
-            entries.push(Entry::Pick {
-                id: format!("{PICK_PREFIX}{id}"),
-                label: label.to_owned(),
-                checked: id == current,
-            });
-        }
+        entries.extend(instrument_entries(snapshot, apps, standalone));
     }
     entries.push(Entry::Separator);
     entries.push(Entry::Command { id: OPEN, label: "Open Hub window…" });
     entries.push(Entry::Command { id: QUIT, label: "Quit" });
     entries
+}
+
+/// The link keys of the PRK-4 instances `snapshot` lists.
+pub fn prk4_keys(snapshot: Option<&Value>) -> Vec<String> {
+    choice_ids(snapshot).filter_map(prk4_key).map(str::to_owned).collect()
+}
+
+/// `snapshot` without the PRK-4 instances of `pids` (held back while their process lookup runs).
+pub fn without_pids(snapshot: &Value, pids: &HashSet<u32>) -> Value {
+    let mut snapshot = snapshot.clone();
+    if let Some(choices) = snapshot.get_mut("choices").and_then(Value::as_array_mut) {
+        choices.retain(|c| {
+            let pid = c.get("id").and_then(Value::as_str).and_then(prk4_key).and_then(instrument_app::key_pid);
+            !pid.is_some_and(|pid| pids.contains(&pid))
+        });
+    }
+    snapshot
+}
+
+/// The pids of the PRK-4 instances `snapshot` lists.
+pub fn prk4_pids(snapshot: Option<&Value>) -> Vec<u32> {
+    choice_ids(snapshot).filter_map(prk4_key).filter_map(instrument_app::key_pid).collect()
+}
+
+fn instrument_entries(
+    snapshot: &Value,
+    apps: &[InstrumentApp],
+    standalone: &dyn Fn(u32) -> Option<String>,
+) -> Vec<Entry> {
+    let current = snapshot.get("choice").and_then(Value::as_str).unwrap_or("auto");
+    let mut picks = Vec::new();
+    let mut listed: Vec<&str> = Vec::new();
+    for choice in snapshot.get("choices").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default() {
+        let (Some(id), Some(label)) =
+            (choice.get("id").and_then(Value::as_str), choice.get("label").and_then(Value::as_str))
+        else {
+            continue;
+        };
+        let app = prk4_key(id)
+            .and_then(instrument_app::key_pid)
+            .and_then(standalone)
+            .and_then(|bundle_id| apps.iter().find(|a| a.bundle_id == bundle_id))
+            .filter(|a| !listed.contains(&a.bundle_id.as_str()));
+        let label = match app {
+            Some(app) => {
+                listed.push(&app.bundle_id);
+                app.name.as_str()
+            }
+            None => label,
+        };
+        picks.push(Entry::Pick { id: format!("{PICK_PREFIX}{id}"), label: label.to_owned(), checked: id == current });
+    }
+    let at =
+        picks.iter().position(|e| !matches!(e, Entry::Pick { id, .. } if id == "pick:auto")).unwrap_or(picks.len());
+    let launches = apps.iter().filter(|a| !listed.contains(&a.bundle_id.as_str())).map(|a| Entry::Pick {
+        id: format!("{LAUNCH_PREFIX}{}", a.bundle_id),
+        label: a.name.clone(),
+        checked: false,
+    });
+    picks.splice(at..at, launches.collect::<Vec<_>>());
+    picks
+}
+
+/// The app a launch entry id names, if it is still in `apps`.
+pub fn launch_target<'a>(id: &str, apps: &'a [InstrumentApp]) -> Option<&'a InstrumentApp> {
+    let bundle_id = id.strip_prefix(LAUNCH_PREFIX)?;
+    apps.iter().find(|a| a.bundle_id == bundle_id)
+}
+
+fn choice_ids(snapshot: Option<&Value>) -> impl Iterator<Item = &str> {
+    snapshot
+        .and_then(|s| s.get("choices"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c.get("id").and_then(Value::as_str))
+}
+
+/// The link key of a `prk4:<key>` choice id.
+pub fn prk4_key(id: &str) -> Option<&str> {
+    id.strip_prefix("prk4:")
 }
 
 /// `Launch Control XL 3: connected · PRK-4` and similar.

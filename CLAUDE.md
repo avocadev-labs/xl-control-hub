@@ -16,8 +16,10 @@ AvocadoDrums `docs/LCXL3_PROTOCOL.md` (branch synth-track-order). Stack guidelin
 
 Layout: `crates/hub` (lib + thin `main.rs`; `session.rs` = the loop both binaries run, `snapshot.rs` = what the window shows); tests in `crates/hub/tests` with a fake MIDI port.
 `crates/app`: menu bar app (tao + tray-icon + wry); UI is static `crates/app/ui/index.html`, IPC validated in `ipc.rs`; DECISIONS #10.
-PRK-4 SOUND/MIXER/MOD/SEQ/PERFORM/MASTER FX pages: `crates/hub/src/prk4/` (offsets in `perform.rs`, pure mapping in `mapping.rs`), chart in `docs/MIDI_CHART.md`.
+PRK-4 SOUND/ENGINE/MIXER/MOD/SEQ/PERFORM/MASTER FX pages (layout + colours: DECISIONS #12): `crates/hub/src/prk4/` (offsets in `perform.rs`, pure mapping in `mapping.rs`), chart in `docs/MIDI_CHART.md`.
+DFAM Companion PANEL/STEPS pages (same link, own bridge, DECISIONS #28): `crates/hub/src/dfam/` (layout in `mapping.rs`).
 AVOCADO DRUMS pass-through profile (TCP link, `hub.lock`): `crates/hub/src/drums/`, `lock.rs`, DECISIONS #7.
 PRK-4 link (discovery + picker over Unix sockets, own thread `LinkService`): `crates/hub/src/link/`, `docs/LINK_PROTOCOL.md`.
+Instrument menu apps (Info.plist `AvocadoHubInstrument` marker, scan of /Applications): `crates/app/src/registry.rs`, `docs/INSTRUMENT_APPS.md`.
 The CLI stays a headless runner of the same session. AvocadoDrums is private:
 `.cargo/config.toml` fetches git deps with the git CLI.

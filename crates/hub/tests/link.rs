@@ -288,3 +288,238 @@ fn events_between_replies_are_kept_and_read_without_blocking() {
     server.join().expect("server");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A fake instance that can quit: its listener closes, its open streams end, its file goes.
+struct QuittableFake {
+    path: PathBuf,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl QuittableFake {
+    fn start(dir: &Path, key: &str) -> Self {
+        let path = dir.join(format!("{key}.sock"));
+        let listener = UnixListener::bind(&path).expect("bind");
+        listener.set_nonblocking(true).expect("nonblocking");
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = stop.clone();
+        let hello = json!({"type": "hello", "v": 1, "plugin": "PRK-4", "version": "0.9.0", "pid": 42, "instance": 1});
+        let thread = std::thread::spawn(move || {
+            let mut streams = Vec::new();
+            while !flag.load(std::sync::atomic::Ordering::SeqCst) {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = write_frame(&mut stream, hello.to_string().as_bytes());
+                    let _ = stream.set_nonblocking(true);
+                    streams.push(stream);
+                }
+                for stream in &mut streams {
+                    if let Ok(frame) = read_frame(stream) {
+                        let req: Value = serde_json::from_slice(&frame).unwrap_or_default();
+                        let reply = json!({"type": "value", "id": req["id"], "value": 0.5});
+                        let _ = stream.set_nonblocking(false);
+                        let _ = write_frame(stream, reply.to_string().as_bytes());
+                        let _ = stream.set_nonblocking(true);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        });
+        Self { path, stop, thread: Some(thread) }
+    }
+
+    fn quit(mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+fn instances_are(service: &LinkService, keys: &[&str]) -> bool {
+    wait_for(service, |u| {
+        matches!(u, LinkUpdate::Instances { list, .. }
+            if list.iter().map(|i| i.key.as_str()).collect::<Vec<_>>() == keys)
+    })
+    .is_some()
+}
+
+#[test]
+fn service_finds_an_instance_started_after_it() {
+    let dir = temp_dir("late");
+    let service = LinkService::start(dir.clone()).expect("start");
+    assert!(instances_are(&service, &[]), "empty list first");
+    let k = key(1);
+    let fake = QuittableFake::start(&dir, &k);
+    assert!(instances_are(&service, &[&k]), "late instance reported within the rescan period");
+    service.pick(&k);
+    assert!(wait_for(&service, |u| *u == LinkUpdate::Connected).is_some(), "late instance linked");
+    drop(service);
+    fake.quit();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn service_drops_a_quit_instance_and_links_its_restart() {
+    let dir = temp_dir("restart");
+    let service = LinkService::start(dir.clone()).expect("start");
+    let first = format!("{}-1", std::process::id());
+    let fake = QuittableFake::start(&dir, &first);
+    assert!(instances_are(&service, &[&first]));
+    service.pick(&first);
+    assert!(wait_for(&service, |u| *u == LinkUpdate::Connected).is_some(), "first linked");
+    service.request(json!({"type": "get", "id": "tune_1"}));
+    fake.quit();
+    assert!(instances_are(&service, &[]), "quit instance dropped");
+    // The restart: a new pid, so a new key (this test's pid stands in for a running one).
+    let second = format!("{}-2", std::process::id());
+    let fake = QuittableFake::start(&dir, &second);
+    assert!(instances_are(&service, &[&second]), "restarted instance reported");
+    service.pick(&second);
+    assert!(wait_for(&service, |u| *u == LinkUpdate::Connected).is_some(), "restarted instance linked");
+    drop(service);
+    fake.quit();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn every_protocol_event_between_request_and_reply_is_delivered_not_taken_as_the_reply() {
+    let dir = temp_dir("all-events");
+    let path = dir.join(format!("{}.sock", key(1)));
+    let listener = UnixListener::bind(&path).expect("bind");
+    let hello =
+        json!({"type": "hello", "v": 1, "plugin": "PRK-4", "version": "t", "pid": 1, "instance": 1, "track": null});
+    let events = [
+        json!({"type": "routes", "routes": [null, null, null, null]}),
+        json!({"type": "offsets", "values": [[0.0], [0.0], [0.0], [0.0]]}),
+        json!({"type": "pattern", "voice": 1, "track": {"len": 16}}),
+        json!({"type": "playhead", "pos": [3, -1, -1, -1]}),
+    ];
+    let sent = events.clone();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept");
+        write_frame(&mut stream, hello.to_string().as_bytes()).expect("hello");
+        for reply in [json!({"type": "value", "id": "tune_1", "value": 0.5}), json!({"type": "ok"})] {
+            let _ = read_frame(&mut stream);
+            for event in &sent {
+                write_frame(&mut stream, event.to_string().as_bytes()).expect("event");
+            }
+            write_frame(&mut stream, reply.to_string().as_bytes()).expect("reply");
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    });
+    let mut client = xl_control_hub::link::LinkClient::connect(&path).expect("connect");
+    let first = client.request(&json!({"type": "get", "id": "tune_1"})).expect("get");
+    assert_eq!(first["type"], "value", "{first:?}");
+    let second = client.request(&json!({"type": "set", "id": "tune_1", "value": 0.5})).expect("set");
+    assert_eq!(second["type"], "ok", "{second:?}");
+    let got = client.events().expect("events");
+    let want: Vec<Value> = events.iter().chain(events.iter()).cloned().collect();
+    assert_eq!(got, want);
+    server.join().expect("server");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn unknown_future_event_is_kept_as_an_event_not_taken_as_the_reply() {
+    let dir = temp_dir("future-event");
+    let path = dir.join(format!("{}.sock", key(1)));
+    let listener = UnixListener::bind(&path).expect("bind");
+    let hello =
+        json!({"type": "hello", "v": 1, "plugin": "PRK-4", "version": "t", "pid": 1, "instance": 1, "track": null});
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept");
+        write_frame(&mut stream, hello.to_string().as_bytes()).expect("hello");
+        let _ = read_frame(&mut stream);
+        for frame in [json!({"type": "future_thing"}), json!({"type": "value", "id": "tune_1", "value": 0.5})] {
+            write_frame(&mut stream, frame.to_string().as_bytes()).expect("frame");
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    });
+    let mut client = xl_control_hub::link::LinkClient::connect(&path).expect("connect");
+    let reply = client.request(&json!({"type": "get", "id": "tune_1"})).expect("get");
+    assert_eq!(reply["type"], "value", "{reply:?}");
+    assert_eq!(client.events().expect("events"), vec![json!({"type": "future_thing"})]);
+    server.join().expect("server");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A fake instance that crashes after `accepts` connections: its listener closes but the socket
+/// file stays and its pid (this test process, the "DAW") keeps running.
+fn crashing_prk4(dir: &Path, key: &str, accepts: usize) -> (PathBuf, JoinHandle<()>) {
+    let path = dir.join(format!("{key}.sock"));
+    let listener = UnixListener::bind(&path).expect("bind");
+    let hello = json!({"type": "hello", "v": 1, "plugin": "PRK-4", "version": "0.9.0", "pid": 42, "instance": 1});
+    let thread = std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten().take(accepts) {
+            let _ = write_frame(&mut stream, hello.to_string().as_bytes());
+        }
+    });
+    (path, thread)
+}
+
+#[test]
+fn instance_crashed_inside_a_running_daw_is_forgotten_after_a_failed_reconnect() {
+    let dir = temp_dir("crash");
+    let k = key(1);
+    let (path, thread) = crashing_prk4(&dir, &k, 2);
+    let mut link = LinkManager::new(dir.clone());
+    let mut at = Instant::now();
+    link.tick(at);
+    assert!(link.pick(&k));
+    thread.join().expect("crashed");
+    assert!(link.request(&json!({"type": "get", "id": "tune_1"})).is_err(), "crashed mid-session");
+    scan(&mut link, &mut at);
+    assert!(link.instances().is_empty(), "refused reconnect drops it from the list");
+    assert!(path.exists(), "file kept: its pid still runs");
+    scan(&mut link, &mut at);
+    assert!(link.instances().is_empty(), "not listed again while it refuses");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn instance_dropped_after_a_refused_reconnect_is_listed_again_once_it_answers() {
+    let dir = temp_dir("crashback");
+    let k = key(1);
+    let (path, thread) = crashing_prk4(&dir, &k, 2);
+    let mut link = LinkManager::new(dir.clone());
+    let mut at = Instant::now();
+    link.tick(at);
+    assert!(link.pick(&k));
+    thread.join().expect("crashed");
+    assert!(link.request(&json!({"type": "get", "id": "tune_1"})).is_err(), "crashed mid-session");
+    scan(&mut link, &mut at);
+    assert!(link.instances().is_empty(), "refused reconnect drops it from the list");
+    std::fs::remove_file(&path).expect("old socket");
+    let (_path, _thread) = fake_prk4(&dir, &k, None);
+    scan(&mut link, &mut at);
+    assert_eq!(link.instances().len(), 1, "listed again once its socket answers");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn reply_in_the_same_batch_as_a_pick_follows_connected() {
+    let dir = temp_dir("pickbatch");
+    let k = key(1);
+    let (_path, _thread) = fake_prk4(&dir, &k, None);
+    let mut link = LinkManager::new(dir.clone());
+    link.tick(Instant::now());
+    // Both commands sit in the inbox before the thread starts, so its first loop drains them as
+    // one batch: the Pick connects and the get replies in that same batch.
+    let queued = vec![Command::Pick(k.clone()), Command::Request(json!({"type": "get", "id": "tune_1"}))];
+    let service = LinkService::start_queued(link, queued).expect("start");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut seen = Vec::new();
+    while Instant::now() < deadline
+        && !seen.iter().any(|u| matches!(u, LinkUpdate::Reply(Ok(r)) if r["id"] == "tune_1"))
+    {
+        seen.extend(service.poll().into_iter().filter(|u| matches!(u, LinkUpdate::Connected | LinkUpdate::Reply(_))));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let connected = seen.iter().position(|u| *u == LinkUpdate::Connected).expect("connected");
+    let reply = seen.iter().position(|u| matches!(u, LinkUpdate::Reply(Ok(r)) if r["id"] == "tune_1")).expect("reply");
+    assert!(connected < reply, "the get reply must come after Connected, or reconnected() clears it: {seen:?}");
+    drop(service);
+    let _ = std::fs::remove_dir_all(&dir);
+}

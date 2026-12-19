@@ -72,7 +72,7 @@ impl Snapshot {
     pub fn capture<P: PortProvider>(hub: &Hub<P>, choice: Option<&Target>, links: &Links, drums_up: bool) -> Self {
         let profiles = hub.profiles();
         let mut oled = Bitmap::new(OLED_WIDTH, OLED_HEIGHT);
-        profiles.draw(&mut oled);
+        profiles.draw(&mut oled, hub.oled_graphics());
         Self {
             connected: hub.connected(),
             handed_back: hub.handed_back().map(choice::Handback::name),

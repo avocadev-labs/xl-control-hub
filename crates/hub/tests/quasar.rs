@@ -63,7 +63,9 @@ fn pages_place_the_params_as_the_mockup() {
     assert_eq!(p(MOD, enc(2, 3)), None);
     assert_eq!(button(MIX, btn(0, 3)), Some(Button::Mute("hht.recplay")));
     assert_eq!(button(2, btn(0, 3)), Some(Button::Cycle("bass.recplay")));
-    assert_eq!(button(2, btn(0, 0)), None, "BASS modes do not match bass.mode yet");
+    for mode in 0..3 {
+        assert_eq!(button(2, btn(0, mode)), Some(Button::Select("bass.mode", usize::from(mode))));
+    }
     assert_eq!(button(MOD, btn(0, 2)), Some(Button::Select("lfo.range", 2)));
     assert_eq!(button(MOD, btn(0, 7)), Some(Button::Cycle("clk.source")));
     assert_eq!(colour("bd.vol"), Rgb(0xe4, 0x00, 0x2b));

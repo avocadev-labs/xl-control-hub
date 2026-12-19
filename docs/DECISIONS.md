@@ -301,10 +301,10 @@
     in `mapping.rs`; names, ranges, display text and switch choice counts come from QUASAR's `list`,
     which QUASAR builds from its `q23-params` table, so there is no cross-repo crate dependency and no
     copied range. Switch positions the Hub selects directly (`*.recplay` MUTE=1/PLAY=2, `lfo.range`
-    LOW=0/HI=1/MID=2) follow `q23-params` order and are pinned by `tests/quasar.rs`. MIX's Mute buttons
+    LOW=0/HI=1/MID=2, `bass.mode` CV=0/MIDI=1/PRC=2) are hard-coded in `mapping.rs`; the tests mirror
+    today's `q23-params` order, so a reorder there must update `mapping.rs`. MIX's Mute buttons
     toggle a voice's `recplay` between MUTE and PLAY (QUASAR serves no `mute`). Mock-up controls with no
-    QUASAR param stay dark: BD/HHT `k2b ext`/`k3b ext` (jacks), BD Add/Del, BASS Mode OSC/PRC/3 (labels
-    do not match `bass.mode` CV/MIDI/PRC), LFO wave button (`lfo.wave` is a knob), row 2 Rec/Play, Bank,
+    QUASAR param stay dark: BD/HHT `k2b ext`/`k3b ext` (jacks), BD Add/Del, LFO wave button (`lfo.wave` is a knob), row 2 Rec/Play, Bank,
     Clk reset. The OLED writes `>` for the mock-up's `▸` (ASCII font). Until H20c gives it a route,
     QUASAR instances are dropped from the session's instance list, so neither the picker nor Automatic
     can send the PRK-4 profile to QUASAR.

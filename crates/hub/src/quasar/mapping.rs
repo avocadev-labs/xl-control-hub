@@ -82,7 +82,7 @@ fn knob(page: usize, row: usize, col: usize) -> Option<String> {
     }
 }
 
-/// The grid button at `id` on `page`. Dark mock-up buttons (BD Add/Del, BASS modes, Rec/Play, Bank,
+/// The grid button at `id` on `page`. Dark mock-up buttons (BD Add/Del, Rec/Play, Bank,
 /// Clk reset on row 2, LFO wave) have no QUASAR param and map to nothing.
 pub fn button(page: usize, id: ControlId) -> Option<Button> {
     let ControlId::Button { row, col } = id else { return None };
@@ -91,6 +91,7 @@ pub fn button(page: usize, id: ControlId) -> Option<Button> {
         (1, _, 0..=3) => Some(Button::Trig(col)),
         (1, _, 7) => Some(Button::Shift),
         (0, MIX, 0..=3) => Some(Button::Mute(recplay(col))),
+        (0, 2, 0..=2) => Some(Button::Select("bass.mode", col)),
         (0, 1 | 3 | 4, 0) | (0, 2, 3) => Some(Button::Cycle(recplay(page - 1))),
         (0, MOD, 1) => Some(Button::Select("lfo.range", 0)),
         (0, MOD, 2) => Some(Button::Select("lfo.range", 2)),

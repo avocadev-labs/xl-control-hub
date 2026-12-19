@@ -1,7 +1,7 @@
 //! LIRA-8 VOICES/MOD layout (approved mock-up `LIRA8_XL3_mockup_v2.html`, DECISIONS #32): which
 //! LIRA-8 param each XL 3 control drives, its label and its colour. Ids are LIRA-8's Pd keys as its
 //! link `list` serves them (LIRA-8-rs `lira8-dsp/src/params.rs`). The encoders and faders are the same
-//! on both pages; only the bottom button row changes. The top button row (voice triggers, L3) is dark.
+//! on both pages; only the bottom button row changes. The top button row is the voice plates (`super::voices`).
 
 use avocado_hal::{ControlId, Rgb};
 
@@ -106,7 +106,7 @@ const SWITCHES: [[Control; 8]; 2] = [
 ];
 
 /// The control at `id` on `page`: encoders, faders and the bottom button row (switches, stepped to
-/// their next position on press). The top button row and nav buttons map to nothing.
+/// their next position on press). The top button row (voices) and nav buttons map to nothing here.
 pub fn control(page: usize, id: ControlId) -> Option<Control> {
     match id {
         ControlId::Encoder { row, col } => ENCODERS.get(usize::from(row))?.get(usize::from(col)).copied(),
@@ -114,11 +114,6 @@ pub fn control(page: usize, id: ControlId) -> Option<Control> {
         ControlId::Button { row: 1, col } => SWITCHES.get(page)?.get(usize::from(col)).copied(),
         _ => None,
     }
-}
-
-/// True for the top button row (voice triggers, plan L3: dark for now).
-pub fn is_voice_button(id: ControlId) -> bool {
-    matches!(id, ControlId::Button { row: 0, .. })
 }
 
 /// Mock-up legend colours.

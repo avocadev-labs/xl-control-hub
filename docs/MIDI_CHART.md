@@ -316,7 +316,7 @@ Touch or move: OLED shows name, the Companion's text and a bar; in EXTERNAL (`ha
 | Solo/Arm, Rec | dark (no LFO, no recording) | same |
 | Play | green while running; RUN/STOP stays in the Companion (no transport request yet) | same |
 
-## LIRA-8 (plan L2, DECISIONS #32)
+## LIRA-8 (plan L2 + L3b, DECISIONS #32, #33)
 
 Picked like a PRK-4 instance (Mode, picker entry `LIRA-8`). Page ◂ ▸: VOICES / MOD, pop-up `PAGE n/2`.
 Home: `LIRA-8`, `ORIG`, page name, preset name. Touch or move: OLED shows label, LIRA-8's text and a bar.
@@ -328,10 +328,16 @@ Encoders and faders are the same on both pages; LEDs use the mock-up colours, br
 | Encoders row 2 (cyan) | SHARP 1-2, MOD 1-2, SHARP 3-4, MOD 3-4, SHARP 5-6, MOD 5-6, SHARP 7-8, MOD 7-8 | same |
 | Encoders row 3 | PITCH 1-4, HOLD 1-4, PITCH 5-8, HOLD 5-8 (purple); LFO F-A, LFO F-B, DRIVE, DIST MIX (red) | same |
 | Faders (soft takeover) | TIME 1, TIME 2, MOD 1, MOD 2, FEEDBACK, DELAY MIX (green); DRONE (both HOLDs), VOLUME (white) | same |
-| Buttons row 1 | voice triggers: dark, OLED "COMING IN A LATER UPDATE" (L3) | same |
+| Buttons row 1 (voices; idle dim amber `#5a4a20`, sounding yellow `#ffd84a`, latched green `#4caf50`, from LIRA-8's `voices` event) | press = plate touch, release = off; SHIFT+press = latch / unlatch | same |
+| SHIFT + TUNE encoder | fine tune, 1/10 step | same |
+| FUNC B (Mute/Select) | hold: all 8 voices on (`hold_all`) | same |
+| SHIFT + FUNC B | release all latches | same |
 | Buttons row 2 (pink: on full, off dim, 3-way by position) | FAST 1-2, 3-4, 5-6, 7-8, TOTAL FB, VIBRATO, SWITCH, LINK | SOURCE 1-2, 3-4, 5-6, 7-8 (3-way), AND/OR, DELAY MOD (3-way), LFO WAVE, QUANTIZE |
 | Track ◂ ▸ | OLED "PRESETS: NEEDS LIRA-8 UPDATE" (no link request yet) | same |
-| Solo/Arm, Mute/Select, Rec, Play | dark, OLED "COMING IN A LATER UPDATE" (L3-L6) | same |
+| FUNC A (Solo/Arm), Rec, Play | dark, OLED "COMING IN A LATER UPDATE" (L4-L6) | same |
+
+Leaving the profile (route change, quit) releases the Hub's momentary touches and hold-all on the
+instance being left; latches stay. An older LIRA-8 (no L3a): OLED "VOICES: NEEDS LIRA-8 UPDATE" once.
 
 ## Instrument picker (any profile)
 

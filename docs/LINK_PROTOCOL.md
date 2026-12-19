@@ -8,6 +8,14 @@ list/get/set/subscribe, `changed` and `preset` (`rev`, `name`: the loaded preset
 again). Ids are LIRA-8's Pd keys (`tune-1`, `hold-1234`...); `steps` is null for sliders, 2 for toggles,
 the choice count for choices; `params` entries also carry `kind`, `min`, `max`, `choices`, `raw`.
 Every `set` is echoed with a `changed`. It has no preset prev/next request yet (DECISIONS #32).
+Voices (LIRA-8-rs L3a, branch `l3a-plate-link`; Hub L3b, DECISIONS #33): requests
+`{"type":"touch","voice":1..8,"on":bool,"latch"?:true}` (the link is a third plate sensor source;
+`latch:true` uses the latch mask, which only a release that also says `latch:true` clears) and
+`{"type":"hold_all","on":bool}` (all 8 plates in their own mask, latches survive), each answered
+`ok` or `error`; event `{"type":"voices","on":[bool ×8],"latched":[bool ×8]}` (`on` = sounding from
+any source), sent on change and once right after the subscribe `ok`. When the last link client
+drops, LIRA-8 clears link touches and hold_all but keeps latches. An older LIRA-8 answers `touch`
+with `error`: the Hub shows "VOICES: NEEDS LIRA-8 UPDATE" once and sends no more voice requests.
 
 Hub ↔ PRK-4 plugin instance, DECISIONS #3 and #6. Design, limits and security choices: PRK-4
 `docs/DECISIONS.md` §34 (closed-panel sets: §36) (the one decision reference for both sides). Implemented in PRK-4 `crates/prk4-plugin/src/link/`

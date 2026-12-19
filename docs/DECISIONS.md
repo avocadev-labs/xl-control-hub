@@ -325,3 +325,15 @@
     can browse presets. Voice row, SHIFT fine tune, FUNC A/B, RECORD, PLAY (L3-L6) stay dark with a
     "later" note. The mode label is fixed `ORIG` until L4. LIRA-8's plan is not in this repo: L2 is
     tracked here and ticked in LIRA-8-rs `docs/PLAN.md` when shipping.
+
+33. **LIRA-8 voices (2026-12-19, LIRA-8 plan L3b).** Mock-up v2: the top row plays LIRA-8's plates
+    through link `touch` (LIRA-8 L3a: the link is its own sensor source, so a latch never fights the
+    mouse or MIDI), SHIFT+press toggles a latch, FUNC B holds all while pressed (`hold_all`), SHIFT+FUNC B
+    sends 8 latch releases, SHIFT+TUNE moves 1/10 step. LEDs come only from LIRA-8's `voices` event
+    (latched green > sounding yellow > idle dim amber); the Hub sets its own latch bit at once so a fast
+    second SHIFT+press toggles back. `leave()` queues releases of the momentary touches and hold-all
+    the Hub sent, flushed by the H19b route switch to the old instance; latches stay, matching LIRA-8's
+    rule when the link closes. An `error` to `touch`/`hold_all` (LIRA-8 without L3a) shows
+    "VOICES: NEEDS LIRA-8 UPDATE" once and stops voice requests until a reconnect; everything else keeps
+    working. The mock-up's "latched and touched again: green flashes once" is not built (no state for it
+    in the `voices` event).

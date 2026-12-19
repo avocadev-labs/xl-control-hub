@@ -48,7 +48,8 @@ Run mode: auto
       mappings are compiled in), window Export/Import with preview + Apply, CLI `--export`/`--import`;
       MIDI_CHART completed (DECISIONS #11). All H tasks done.
 
-- [ ] H11a. QUASAR-23 profile, design: a clickable mock-up of the LCXL3 pages (which knobs/faders/buttons
+- [x] H11a. QUASAR-23 profile, design (approved 2026-12-19, `docs/mockups/quasar-profile.html`,
+      https://claude.ai/artifact/TufxeapQg3TqNV8YrDJUPa; menu entry under DFAM COMPANION): a clickable mock-up of the LCXL3 pages (which knobs/faders/buttons
       drive BD, BASS, SD, HHT, LFO/MOD; OLED and LED colours), approved before any code.
       Blocked by QUASAR-23 tasks 11, 12 and 12b (engine, standalone app, hub control link).
 - [ ] H11b. QUASAR-23 profile over QUASAR's control link (same pass-through + `hub.lock` pattern as H9):

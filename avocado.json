@@ -5,6 +5,7 @@
   "type": "application",
   "bundleIdentifier": "com.avocadev.xl-control-hub",
   "summary": "Menu bar app that owns the Launch Control XL 3 and routes it to one instrument at a time (plus the headless xl-control-hub CLI).",
+  "repository": "avocadev-labs/xl-control-hub",
   "platforms": [
     "macOS"
   ],
